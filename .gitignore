@@ -1,0 +1,63 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+.env
+.env.*
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Local broker / bind-mounted data
+data/
+volumes/
+*.log
+
+# dbt build artifacts
+target/
+dbt_packages/
+dbt_modules/
+logs/
+
+# Spark / Databricks local state
+.databrickscfg
+spark-warehouse/
+metastore_db/
+derby.log
+checkpoints/
+
+# Terraform / Bicep — state and variable files may contain secrets or
+# resource identifiers
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.bicepparam
+!*.bicepparam.example
+
+# Azure credentials
+*.pem
+*.key
+*.pfx
+azure-credentials*.json
+.azure/
+
+# Data quality tooling run artifacts
+great_expectations/uncommitted/
+
+# Editor / OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Build output
+dist/
+build/
+*.zip
