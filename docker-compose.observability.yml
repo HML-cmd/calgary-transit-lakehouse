@@ -1,0 +1,56 @@
+services:
+  node-exporter:
+    image: quay.io/prometheus/node-exporter:v1.12.1
+    container_name: node-exporter
+    command:
+      - '--path.rootfs=/host'   # redirect /proc, /sys reads to the mounted host filesystem
+    volumes:
+      - '/:/host:ro'     # ro = read-only; rslave = picks up new host mounts after start
+    ports:
+      - "9100:9100"
+    restart: unless-stopped
+
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.60.3
+    container_name: cadvisor
+    privileged: true            # needs kernel cgroup access to read container stats
+    devices:
+      - /dev/kmsg               # kernel log buffer -- used for OOM-kill detection
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro    # docker daemon socket -- how it finds running containers
+      - /sys:/sys:ro            # per-container cpu/mem/io counters live here
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    ports:
+      - "8081:8080"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.13.1
+    container_name: prometheus
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro   # scrape config, read on boot
+      - prometheus_data:/prometheus                          # time-series data, survives restarts
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+    depends_on:
+      - node-exporter
+      - cadvisor
+
+  grafana:
+    image: grafana/grafana:13.2.1
+    container_name: grafana
+    volumes:
+      - grafana_data:/var/lib/grafana                         # users, dashboards, saved state
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro   # auto-registers the Prometheus data source
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+
+volumes:
+  prometheus_data:   # named volume -- without it, metric history is wiped on every restart
+  grafana_data:       # named volume -- without it, dashboards/logins are wiped on every restart
