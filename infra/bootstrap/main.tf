@@ -14,6 +14,7 @@ terraform {
 
 provider "azurerm" {
   features {}
+  storage_use_azuread = true
 }
 
 locals {
@@ -39,12 +40,14 @@ resource "azurerm_management_lock" "tfstate" {
 }
 
 resource "azurerm_storage_account" "tfstate" {
-  name                     = "sttfstatehm34"
-  resource_group_name      = azurerm_resource_group.tfstate.name
-  location                 = azurerm_resource_group.tfstate.location
-  account_tier             = "Standard"
-  account_replication_type = "LRS"
-  tags                     = local.tags
+  name                            = "sttfstatehm34"
+  resource_group_name             = azurerm_resource_group.tfstate.name
+  location                        = azurerm_resource_group.tfstate.location
+  account_tier                    = "Standard"
+  account_replication_type        = "LRS"
+  shared_access_key_enabled       = false
+  default_to_oauth_authentication = true
+  tags                            = local.tags
 
   blob_properties {
     # Keeps prior state versions so a bad write can be rolled back.
