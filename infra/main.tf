@@ -20,6 +20,9 @@ terraform {
 
 provider "azurerm" {
   features {}
+  # The lake account has shared keys disabled, so storage data-plane calls
+  # must use Entra ID.
+  storage_use_azuread = true
 }
 
 locals {
