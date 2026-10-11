@@ -1,0 +1,60 @@
+# Creates the remote-state backend for infra/. Uses local state because a
+# config can't store its state in a container it creates itself.
+
+terraform {
+  required_version = "~> 1.16"
+
+  required_providers {
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = "~> 5.7"
+    }
+  }
+}
+
+provider "azurerm" {
+  features {}
+  resource_providers_to_register = ["Microsoft.Storage"]
+}
+
+locals {
+  location = "northcentralus"
+  tags = {
+    project    = "calgary-transit-lakehouse"
+    managed_by = "terraform"
+  }
+}
+
+data "azurerm_client_config" "current" {}
+
+resource "azurerm_resource_group" "tfstate" {
+  name     = "rg-tfstate"
+  location = local.location
+  tags     = local.tags
+}
+
+resource "azurerm_storage_account" "tfstate" {
+  name                     = "sttfstatehm34"
+  resource_group_name      = azurerm_resource_group.tfstate.name
+  location                 = azurerm_resource_group.tfstate.location
+  account_tier             = "Standard"
+  account_replication_type = "LRS"
+  tags                     = local.tags
+
+  blob_properties {
+    # Keeps prior state versions so a bad write can be rolled back.
+    versioning_enabled = true
+  }
+}
+
+resource "azurerm_storage_container" "tfstate" {
+  name               = "tfstate"
+  storage_account_id = azurerm_storage_account.tfstate.id
+}
+
+# Owner is control-plane only; the backend's Entra ID auth needs a data role.
+resource "azurerm_role_assignment" "tfstate_blob" {
+  scope                = azurerm_storage_account.tfstate.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = data.azurerm_client_config.current.object_id
+}

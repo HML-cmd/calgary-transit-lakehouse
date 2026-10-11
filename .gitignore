@@ -30,16 +30,14 @@ metastore_db/
 derby.log
 checkpoints/
 
-# Terraform / Bicep — state and variable files may contain secrets or
+# Terraform: state, plans and variable files may contain secrets or
 # resource identifiers
 .terraform/
-.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
+tfplan
 *.tfvars
 !*.tfvars.example
-*.bicepparam
-!*.bicepparam.example
 
 # Azure credentials
 *.pem
