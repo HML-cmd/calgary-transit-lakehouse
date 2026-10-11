@@ -12,23 +12,9 @@ venv/
 .ruff_cache/
 .ipynb_checkpoints/
 
-# Local broker / bind-mounted data
+# Local data
 data/
-volumes/
 *.log
-
-# dbt build artifacts
-target/
-dbt_packages/
-dbt_modules/
-logs/
-
-# Spark / Databricks local state
-.databrickscfg
-spark-warehouse/
-metastore_db/
-derby.log
-checkpoints/
 
 # Terraform: state, plans and variable files may contain secrets or
 # resource identifiers
@@ -45,9 +31,6 @@ tfplan
 *.pfx
 azure-credentials*.json
 .azure/
-
-# Data quality tooling run artifacts
-great_expectations/uncommitted/
 
 # Editor / OS files
 .vscode/
