@@ -1,10 +1,3 @@
-# The provider's resource_providers_to_register setting left this unregistered
-# on a real apply, so registration is managed as a resource instead.
-# Destroying it unregisters Insights for the whole subscription.
-resource "azurerm_resource_provider_registration" "insights" {
-  name = "Microsoft.Insights"
-}
-
 resource "azurerm_resource_group" "guardrails" {
   name     = "rg-guardrails"
   location = local.location
@@ -17,7 +10,7 @@ resource "azurerm_monitor_action_group" "cost_alerts" {
   short_name          = "costalerts"
   tags                = local.tags
 
-  depends_on = [azurerm_resource_provider_registration.insights]
+  depends_on = [azurerm_resource_provider_registration.this["Microsoft.Insights"]]
 
   email_receiver {
     name                    = "owner"

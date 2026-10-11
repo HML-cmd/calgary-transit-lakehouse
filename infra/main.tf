@@ -36,3 +36,16 @@ locals {
 }
 
 data "azurerm_subscription" "current" {}
+
+# The provider's resource_providers_to_register setting left these unregistered
+# on a real apply, so registration is managed as resources instead. Destroying
+# one unregisters that namespace for the whole subscription.
+resource "azurerm_resource_provider_registration" "this" {
+  for_each = toset(["Microsoft.Insights", "Microsoft.KeyVault"])
+  name     = each.key
+}
+
+moved {
+  from = azurerm_resource_provider_registration.insights
+  to   = azurerm_resource_provider_registration.this["Microsoft.Insights"]
+}
