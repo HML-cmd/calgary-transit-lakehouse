@@ -8,9 +8,9 @@ keys only. Conditional rules (e.g. stops.stop_name required only for
 certain location_types) belong in validators.py as actual checks, not
 duplicated here as comments.
 
-trips.service_id and calendar_dates.service_id are FKs but reference two
-possible target files depending on context — not representable as a
-single (file, column) pair, so handled directly in validators.py.
+trips.service_id references calendar.txt or calendar_dates.txt, which a
+single (file, column) pair can't express, so validators.py checks it
+directly.
 """
 
 FILE_SCHEMAS = {
@@ -23,10 +23,8 @@ FILE_SCHEMAS = {
         "primary_key": ["stop_id"],
         "required_columns": ["stop_id"],
         "foreign_keys": [
-            # parent_station: Optional for location_type=0, Required for 2/3/4,
-            # FORBIDDEN (must be empty) for 1 (station). A populated value on a
-            # station row is a spec violation, not just missing data — check
-            # against stops.location_type per-row in validators.py.
+            # Not checked: parent_station must be empty when location_type=1
+            # and populated when location_type is 2, 3 or 4.
             {"column": "parent_station", "references": ("stops.txt", "stop_id"), "nullable": True},
         ],
     },
@@ -50,10 +48,8 @@ FILE_SCHEMAS = {
         "required_columns": ["trip_id", "stop_sequence"],
         "foreign_keys": [
             {"column": "trip_id", "references": ("trips.txt", "trip_id"), "nullable": False},
-            # stop_id: Conditionally Required (forbidden only if flex fields
-            # location_group_id/location_id are used instead). This feed has no
-            # flex service, so treat as effectively required — assert non-null
-            # in validators.py rather than trusting nullable=True at face value.
+            # Conditionally Required: absent only on GTFS-Flex rows, which use
+            # location_group_id/location_id instead.
             {"column": "stop_id", "references": ("stops.txt", "stop_id"), "nullable": True},
         ],
     },

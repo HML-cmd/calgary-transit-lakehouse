@@ -74,11 +74,11 @@ def test_unique_key_catches_duplicate():
 
 def test_unique_key_skips_when_pk_column_missing():
     # Real case: Calgary's agency.txt has no agency_id column at all.
-    df = pd.DataFrame({"stop_name": ["Downtown"]})
-    report = validate_unique_key(df, "stops.txt")
+    df = pd.DataFrame({"agency_name": ["Calgary Transit"]})
+    report = validate_unique_key(df, "agency.txt")
     assert report.ok  # skipped, not failed
     assert report.skipped is not None
-    assert "stop_id" in report.skipped
+    assert "agency_id" in report.skipped
 
 
 # ---------- validate_foreign_key ----------
