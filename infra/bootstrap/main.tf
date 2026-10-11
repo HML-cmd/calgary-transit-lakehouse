@@ -32,6 +32,12 @@ resource "azurerm_resource_group" "tfstate" {
   tags     = local.tags
 }
 
+resource "azurerm_management_lock" "tfstate" {
+  name       = "do-not-delete"
+  scope      = azurerm_resource_group.tfstate.id
+  lock_level = "CanNotDelete"
+}
+
 resource "azurerm_storage_account" "tfstate" {
   name                     = "sttfstatehm34"
   resource_group_name      = azurerm_resource_group.tfstate.name

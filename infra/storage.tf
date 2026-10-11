@@ -4,6 +4,14 @@ resource "azurerm_resource_group" "lake" {
   tags     = local.tags
 }
 
+# Blocks deletion of the lake and vault by anyone, including Owner and the
+# hard-stop runbook. Remove the lock deliberately before any intended destroy.
+resource "azurerm_management_lock" "lake" {
+  name       = "do-not-delete"
+  scope      = azurerm_resource_group.lake.id
+  lock_level = "CanNotDelete"
+}
+
 resource "azurerm_storage_account" "lake" {
   name                     = "stlakehm34"
   resource_group_name      = azurerm_resource_group.lake.name
