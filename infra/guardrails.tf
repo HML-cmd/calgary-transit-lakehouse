@@ -32,13 +32,24 @@ resource "azurerm_consumption_budget_subscription" "monthly" {
   }
 
   dynamic "notification" {
-    for_each = [50, 80, 100]
+    for_each = [50, 80]
     content {
       operator       = "GreaterThanOrEqualTo"
       threshold      = notification.value
       threshold_type = "Actual"
       contact_groups = [azurerm_monitor_action_group.cost_alerts.id]
     }
+  }
+
+  # The only threshold that triggers the hard stop.
+  notification {
+    operator       = "GreaterThanOrEqualTo"
+    threshold      = 100
+    threshold_type = "Actual"
+    contact_groups = [
+      azurerm_monitor_action_group.cost_alerts.id,
+      azurerm_monitor_action_group.hard_stop.id,
+    ]
   }
 
   notification {

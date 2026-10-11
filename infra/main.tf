@@ -41,7 +41,7 @@ data "azurerm_subscription" "current" {}
 # on a real apply, so registration is managed as resources instead. Destroying
 # one unregisters that namespace for the whole subscription.
 resource "azurerm_resource_provider_registration" "this" {
-  for_each = toset(["Microsoft.Insights", "Microsoft.KeyVault"])
+  for_each = toset(["Microsoft.Insights", "Microsoft.KeyVault", "Microsoft.Logic"])
   name     = each.key
 }
 
