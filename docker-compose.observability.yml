@@ -5,7 +5,7 @@ services:
     command:
       - '--path.rootfs=/host'   # redirect /proc, /sys reads to the mounted host filesystem
     volumes:
-      - '/:/host:ro'     # ro = read-only; rslave = picks up new host mounts after start
+      - '/:/host:ro'
     ports:
       - "9100:9100"
     restart: unless-stopped
@@ -31,7 +31,7 @@ services:
     container_name: prometheus
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro   # scrape config, read on boot
-      - prometheus_data:/prometheus                          # time-series data, survives restarts
+      - prometheus_data:/prometheus
     ports:
       - "9090:9090"
     restart: unless-stopped
@@ -43,7 +43,7 @@ services:
     image: grafana/grafana:13.2.1
     container_name: grafana
     volumes:
-      - grafana_data:/var/lib/grafana                         # users, dashboards, saved state
+      - grafana_data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro   # auto-registers the Prometheus data source
     ports:
       - "3000:3000"
@@ -51,6 +51,7 @@ services:
     depends_on:
       - prometheus
 
+# Named volumes keep metric history and Grafana state across restarts.
 volumes:
-  prometheus_data:   # named volume -- without it, metric history is wiped on every restart
-  grafana_data:       # named volume -- without it, dashboards/logins are wiped on every restart
+  prometheus_data:
+  grafana_data:
