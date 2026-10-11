@@ -7,14 +7,13 @@ terraform {
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
-      version = "~> 5.7"
+      version = "~> 5.9"
     }
   }
 }
 
 provider "azurerm" {
   features {}
-  resource_providers_to_register = ["Microsoft.Storage"]
 }
 
 locals {

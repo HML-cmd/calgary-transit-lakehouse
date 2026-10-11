@@ -1,0 +1,35 @@
+terraform {
+  required_version = "~> 1.16"
+
+  required_providers {
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = "~> 5.9"
+    }
+  }
+
+  # Created by infra/bootstrap. Backend blocks can't read variables.
+  backend "azurerm" {
+    resource_group_name  = "rg-tfstate"
+    storage_account_name = "sttfstatehm34"
+    container_name       = "tfstate"
+    key                  = "infra.tfstate"
+    use_azuread_auth     = true
+  }
+}
+
+provider "azurerm" {
+  features {}
+}
+
+locals {
+  # The subscription's region policy only allows northcentralus, mexicocentral,
+  # swedencentral, norwayeast and denmarkeast.
+  location = "northcentralus"
+  tags = {
+    project    = "calgary-transit-lakehouse"
+    managed_by = "terraform"
+  }
+}
+
+data "azurerm_subscription" "current" {}
