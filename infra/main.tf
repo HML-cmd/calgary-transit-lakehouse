@@ -44,8 +44,3 @@ resource "azurerm_resource_provider_registration" "this" {
   for_each = toset(["Microsoft.DataFactory", "Microsoft.Insights", "Microsoft.KeyVault", "Microsoft.Logic"])
   name     = each.key
 }
-
-moved {
-  from = azurerm_resource_provider_registration.insights
-  to   = azurerm_resource_provider_registration.this["Microsoft.Insights"]
-}
