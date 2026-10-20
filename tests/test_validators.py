@@ -10,6 +10,8 @@ behavior against Calgary's actual feed, not hypothetical edge cases.
 import pandas as pd
 
 from gtfs_static.validators import (
+    validate_all,
+    validate_file,
     validate_foreign_key,
     validate_required_columns,
     validate_trip_service_id,
@@ -161,3 +163,63 @@ def test_trip_service_id_catches_orphan_in_neither_file():
     report = validate_trip_service_id(trips, calendar, calendar_dates)
     assert not report.ok
     assert "1 value(s)" in report.errors[0]
+
+
+# ---------- validate_file / validate_all ----------
+# A minimal feed shaped like Calgary's: no agency_id, no parent_station.
+
+def valid_tables():
+    days = {d: ["1"] for d in ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]}
+    return {
+        "agency.txt": pd.DataFrame({
+            "agency_name": ["Calgary Transit"],
+            "agency_url": ["https://www.calgary.ca/ct.html"],
+            "agency_timezone": ["America/Edmonton"],
+        }),
+        "stops.txt": pd.DataFrame({"stop_id": ["S1", "S2"]}),
+        "routes.txt": pd.DataFrame({"route_id": ["R1"], "route_type": ["3"]}),
+        "trips.txt": pd.DataFrame({
+            "route_id": ["R1"], "service_id": ["WEEKDAY"], "trip_id": ["T1"], "shape_id": ["SH1"],
+        }),
+        "stop_times.txt": pd.DataFrame({
+            "trip_id": ["T1", "T1"], "stop_sequence": ["1", "2"], "stop_id": ["S1", "S2"],
+        }),
+        "calendar.txt": pd.DataFrame({
+            "service_id": ["WEEKDAY"], **days, "start_date": ["20261001"], "end_date": ["20261231"],
+        }),
+        "calendar_dates.txt": pd.DataFrame({
+            "service_id": ["WEEKDAY"], "date": ["20261111"], "exception_type": ["2"],
+        }),
+        "shapes.txt": pd.DataFrame({
+            "shape_id": ["SH1"], "shape_pt_lat": ["51.0"], "shape_pt_lon": ["-114.0"], "shape_pt_sequence": ["1"],
+        }),
+    }
+
+
+def test_validate_all_passes_on_a_consistent_feed():
+    reports = validate_all(valid_tables())
+    # 8 files x 2 checks + 6 schema foreign keys + trips.service_id
+    assert len(reports) == 23
+    assert all(r.ok for r in reports)
+    skipped = {(r.file, r.check) for r in reports if r.skipped}
+    assert skipped == {
+        ("agency.txt", "unique_key"),
+        ("stops.txt", "foreign_key:parent_station"),
+        ("routes.txt", "foreign_key:agency_id"),
+    }
+
+
+def test_validate_all_reports_only_the_broken_check():
+    tables = valid_tables()
+    tables["stop_times.txt"].loc[1, "stop_id"] = "S999"
+    failed = [(r.file, r.check) for r in validate_all(tables) if not r.ok]
+    assert failed == [("stop_times.txt", "foreign_key:stop_id")]
+
+
+def test_validate_file_rejects_null_stop_id():
+    # schemas.py marks stop_times.stop_id non-nullable: Calgary has no GTFS-Flex rows.
+    tables = valid_tables()
+    tables["stop_times.txt"].loc[1, "stop_id"] = None
+    report = next(r for r in validate_file("stop_times.txt", tables) if r.check == "foreign_key:stop_id")
+    assert not report.ok
+    assert "null value" in report.errors[0]
