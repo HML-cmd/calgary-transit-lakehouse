@@ -78,6 +78,8 @@ resource "azurerm_monitor_action_group" "hard_stop" {
   short_name          = "hardstop"
   tags                = local.tags
 
+  depends_on = [azurerm_resource_provider_registration.this["Microsoft.Insights"]]
+
   logic_app_receiver {
     name                    = "delete-tagged-groups"
     resource_id             = azurerm_logic_app_workflow.hard_stop.id
