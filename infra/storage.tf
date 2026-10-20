@@ -5,7 +5,8 @@ resource "azurerm_resource_group" "lake" {
 }
 
 # Blocks deletion of the lake and vault by anyone, including Owner and the
-# hard-stop runbook. Remove the lock deliberately before any intended destroy.
+# hard-stop Logic App. Remove the lock deliberately before any intended
+# destroy.
 resource "azurerm_management_lock" "lake" {
   name       = "do-not-delete"
   scope      = azurerm_resource_group.lake.id
