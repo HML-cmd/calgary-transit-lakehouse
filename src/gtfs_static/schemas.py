@@ -4,9 +4,8 @@ GTFS Static schema map for the 8 files in data/gtfs-schedule-static/.
 Reference: https://gtfs.org/documentation/schedule/reference/ (rev. 2026-04-27)
 
 Lists primary keys, flatly required columns, and single-target foreign
-keys only. Conditional rules (e.g. stops.stop_name required only for
-certain location_types) belong in validators.py as actual checks, not
-duplicated here as comments.
+keys only. Conditionally Required rules (e.g. stops.stop_name, required
+only for some location_types) are not listed here and not checked.
 
 trips.service_id references calendar.txt or calendar_dates.txt, which a
 single (file, column) pair can't express, so validators.py checks it
