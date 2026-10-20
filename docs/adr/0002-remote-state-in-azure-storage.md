@@ -26,14 +26,17 @@ The account is created by a separate config, `infra/bootstrap`, which keeps
 its own small state locally because a config can't store its state in storage
 it creates.
 
-The state account has shared keys disabled, blob versioning on, and a
-`CanNotDelete` lock on its resource group.
+The state account has shared keys disabled, blob versioning on, 7-day
+container soft delete, and a `CanNotDelete` lock on its resource group.
 
 ## Consequences
 
 - Reading or writing state requires the Storage Blob Data Contributor role.
   Owner alone is not enough.
 - Versioning allows rolling back a corrupted state write.
+- Container soft delete recovers a deleted `tfstate` container for 7 days.
+  Verified: a deleted test container was still listed with
+  `--include-deleted`.
 - The bootstrap's local state is gitignored. If it is lost, its five
   resources still exist and can be re-imported.
 - `Microsoft.Storage` must be registered on the subscription before the

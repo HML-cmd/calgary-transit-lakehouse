@@ -52,6 +52,12 @@ resource "azurerm_storage_account" "tfstate" {
   blob_properties {
     # Keeps prior state versions so a bad write can be rolled back.
     versioning_enabled = true
+
+    # The resource group lock doesn't block data-plane deletes, and deleting a
+    # container deletes every version in it.
+    container_delete_retention_policy {
+      days = 7
+    }
   }
 }
 
