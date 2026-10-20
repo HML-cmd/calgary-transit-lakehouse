@@ -34,7 +34,7 @@ The state account has shared keys disabled, blob versioning on, and a
 - Reading or writing state requires the Storage Blob Data Contributor role.
   Owner alone is not enough.
 - Versioning allows rolling back a corrupted state write.
-- The bootstrap's local state is gitignored. If it is lost, its four
+- The bootstrap's local state is gitignored. If it is lost, its five
   resources still exist and can be re-imported.
 - `Microsoft.Storage` must be registered on the subscription before the
   bootstrap runs.
