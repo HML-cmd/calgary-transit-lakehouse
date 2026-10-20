@@ -68,8 +68,8 @@ are available for this entity at all.
 
 ## Out of scope
 
-These fields exist in the current spec but are deliberately excluded from
-v1, since nothing in this project's OTP or headway marts consumes them:
+These fields exist in the current spec but are excluded from v1 because no
+consumer needs them yet. Adding one later is an additive change.
 
 - occupancy_percentage (VehiclePosition field 10, experimental)
 - multi_carriage_details (VehiclePosition field 11, experimental, per-carriage detail)
