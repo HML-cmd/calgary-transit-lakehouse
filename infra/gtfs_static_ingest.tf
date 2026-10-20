@@ -118,3 +118,23 @@ resource "azurerm_data_factory_pipeline" "ingest_gtfs_static" {
     }
   ])
 }
+
+# No time_zone, so it runs in UTC like the ingest_date folder. The feed is
+# published irregularly; weekly keeps billed runs low.
+resource "azurerm_data_factory_trigger_schedule" "weekly_gtfs_static" {
+  name            = "tr_weekly_gtfs_static"
+  data_factory_id = azurerm_data_factory.ingest.id
+  frequency       = "Week"
+  interval        = 1
+  start_time      = "2026-10-20T00:00:00Z"
+
+  schedule {
+    days_of_week = ["Monday"]
+    hours        = [15]
+    minutes      = [0]
+  }
+
+  pipeline {
+    name = azurerm_data_factory_pipeline.ingest_gtfs_static.name
+  }
+}
