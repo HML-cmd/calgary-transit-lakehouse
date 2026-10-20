@@ -2,7 +2,7 @@
 
 - Version: 1.0.0
 - Status: Draft
-- Owner: Hisham Ashif
+- Owner: Hisham Muhamed
 - Source feed: Calgary Transit GTFS-RT Vehicle Positions
 - Source URL: https://data.calgary.ca/download/am7c-qe3u/application%2Foctet-stream
 - License: Contains information licensed under the Open Government Licence - City of Calgary.
