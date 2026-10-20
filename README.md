@@ -11,7 +11,7 @@ docs/adr/                  Architecture decision records
 docs/contracts/            Data contracts for produced records
 grafana/provisioning/      Grafana data source provisioning
 infra/bootstrap/           Terraform: remote-state storage
-infra/                     Terraform: lake, Key Vault, budget, hard stop
+infra/                     Terraform: lake, Key Vault, budget, hard stop, Data Factory
 src/gtfs_static/           GTFS Static schemas, parsers and validators
 tests/                     Unit tests
 docker-compose.yml         Local Redpanda broker and console
@@ -38,11 +38,14 @@ All resources are in `northcentralus` and tagged
 | `rg-tfstate` | Terraform state storage `sttfstatehm34`; delete lock |
 | `rg-lake` | ADLS Gen2 account `stlakehm34` with `raw`, `bronze`, `silver` and `gold` containers; Key Vault `kv-ctlake-hm34`; delete lock |
 | `rg-guardrails` | Cost alert and hard-stop action groups; hard-stop Logic App `logic-hard-stop` |
+| `rg-ingest` | Data Factory `adf-ctlake-hm34` with a weekly pipeline that copies the GTFS Static zip into `raw`; tagged `hard_stop = delete` |
 
 At subscription scope: a monthly budget of CAD 10 and a custom role that
 lets the hard stop read and delete resource groups.
 
-Both storage accounts accept Entra ID only; shared keys are disabled.
+Both storage accounts accept Entra ID only; shared keys are disabled. Data
+Factory reaches the lake with its managed identity, which can write only to
+`raw`.
 Resource groups tagged `hard_stop = delete` are deleted when actual monthly
 spend reaches the budget.
 
@@ -69,15 +72,28 @@ terraform apply
 The `CanNotDelete` locks block `terraform destroy` on `rg-tfstate` and
 `rg-lake` until they are removed.
 
+The ingestion pipeline runs every Monday at 15:00 UTC and writes to
+`raw/gtfs-static/ingest_date=YYYY-MM-DD/`. To run it once:
+
+```
+az rest --method post --url "https://management.azure.com/subscriptions/<subscription-id>/resourceGroups/rg-ingest/providers/Microsoft.DataFactory/factories/adf-ctlake-hm34/pipelines/pl_ingest_gtfs_static/createRun?api-version=2018-06-01"
+```
+
 ### Cost model
 
 | Resource | Billed by | Idle cost |
 | --- | --- | --- |
-| Storage accounts | GB stored and operations | Near zero while empty |
+| Storage accounts | GB stored and operations | Near zero; `raw` grows about 10 MB a week |
 | Key Vault (Standard) | Operations | Zero |
 | Logic App (Consumption) | Action executions; the request trigger isn't polled | Zero |
+| Data Factory | Activity and trigger runs; copy time in DIU-hours | CAD 1.13 a month per pipeline with no runs; each weekly run costs under CAD 0.01 |
 | Action groups | Notifications sent | Zero |
 | Budget, locks, roles, provider registrations | Not billed | Zero |
+
+Data Factory rates are CAD list prices for `northcentralus`, checked
+2026-10-20. A measured run billed 0.0167 DIU-hours of copying (4 DIUs for 15
+seconds) at CAD 0.3541 per DIU-hour, plus orchestration at CAD 1.4166 per
+1,000 activity runs.
 
 Actual spend is tracked in Cost Management, filtered by the `project` tag.
 
