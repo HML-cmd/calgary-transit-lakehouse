@@ -47,9 +47,9 @@ FILE_SCHEMAS = {
         "required_columns": ["trip_id", "stop_sequence"],
         "foreign_keys": [
             {"column": "trip_id", "references": ("trips.txt", "trip_id"), "nullable": False},
-            # Conditionally Required: absent only on GTFS-Flex rows, which use
-            # location_group_id/location_id instead.
-            {"column": "stop_id", "references": ("stops.txt", "stop_id"), "nullable": True},
+            # The spec allows nulls only on GTFS-Flex rows; Calgary's feed has
+            # no Flex files, so a null here means a broken export.
+            {"column": "stop_id", "references": ("stops.txt", "stop_id"), "nullable": False},
         ],
     },
     "calendar.txt": {
