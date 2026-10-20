@@ -86,8 +86,9 @@ Missing trip_id is valid, must not be treated as malformed.
 ## Validation rules
 
 - latitude and longitude required when position is present, must fall
-  within Calgary bounding box, approximately 50.84 to 51.18 N,
-  -114.27 to -113.86 W. Outside range is invalid.
+  within 50.80 to 51.25 N, -114.35 to -113.75 W. The box covers every stop
+  in the September 2026 static feed, Chestermere included, plus about 5 km.
+  Outside range is invalid.
 - timestamp required. Older than 10 minutes or more than 30 seconds in the
   future is invalid.
 - vehicle_id required. Missing is invalid.
