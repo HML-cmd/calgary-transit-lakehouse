@@ -91,9 +91,9 @@ az rest --method post --url "https://management.azure.com/subscriptions/<subscri
 | Budget, locks, roles, provider registrations | Not billed | Zero |
 
 Data Factory rates are CAD list prices for `northcentralus`, checked
-2026-10-20. A measured run billed 0.0167 DIU-hours of copying (4 DIUs for 15
-seconds) at CAD 0.3541 per DIU-hour, plus orchestration at CAD 1.4166 per
-1,000 activity runs.
+2026-10-20. Both measured runs, a 15-second and a 90-second copy at 4 DIUs,
+billed 0.0167 DIU-hours of copying at CAD 0.3541 per DIU-hour, plus
+orchestration at CAD 1.4166 per 1,000 activity runs.
 
 Actual spend is tracked in Cost Management, filtered by the `project` tag.
 
