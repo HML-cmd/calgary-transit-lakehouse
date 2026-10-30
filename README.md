@@ -7,15 +7,18 @@ Gen2.
 ## Project structure
 
 ```
+dbt/                       dbt project: Silver models and tests
+docker/spark/              Local Spark runtime: image, Spark and logging config
 docs/adr/                  Architecture decision records
 docs/contracts/            Data contracts for produced records
 grafana/provisioning/      Grafana data source provisioning
 infra/bootstrap/           Terraform: remote-state storage
 infra/                     Terraform: lake, Key Vault, budget, hard stop, Data Factory
-src/gtfs_static/           GTFS Static schemas, parsers and validators
+src/gtfs_static/           GTFS Static schemas, parsers, validators and Bronze loader
 tests/                     Unit tests
 docker-compose.yml         Local Redpanda broker and console
 docker-compose.observability.yml   Prometheus, Grafana, node_exporter, cAdvisor
+docker-compose.spark.yml   Local Spark container for the Bronze loader and dbt
 ```
 
 ## Local development
@@ -26,6 +29,28 @@ Python 3.11 and dependencies are managed with uv.
 uv sync
 uv run pytest
 docker compose -f docker-compose.yml -f docker-compose.observability.yml up -d
+```
+
+### Bronze and Silver tables
+
+Spark, Delta Lake and dbt run in a container; tables are written to
+`data/lakehouse/`. Download a raw GTFS Static snapshot, load it into Bronze,
+then build and test the Silver models:
+
+```
+mkdir data/raw/gtfs-static/ingest_date=2026-10-26
+az storage blob download --account-name stlakehm34 --container-name raw --auth-mode login --name gtfs-static/ingest_date=2026-10-26/CT_GTFS.zip --file data/raw/gtfs-static/ingest_date=2026-10-26/CT_GTFS.zip
+
+docker compose -f docker-compose.spark.yml build
+docker compose -f docker-compose.spark.yml run --rm spark python -m gtfs_static.bronze data/raw/gtfs-static/ingest_date=2026-10-26/CT_GTFS.zip
+docker compose -f docker-compose.spark.yml run --rm spark dbt build --project-dir dbt
+```
+
+The snapshot's `ingest_date` folder becomes the Bronze partition, so keep the
+lake's path. To query a table or its Delta history:
+
+```
+docker compose -f docker-compose.spark.yml run --rm spark spark-sql -e "DESCRIBE HISTORY silver.stops"
 ```
 
 ## Azure infrastructure
