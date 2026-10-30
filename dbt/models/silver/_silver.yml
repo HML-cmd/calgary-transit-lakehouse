@@ -1,0 +1,186 @@
+models:
+  - name: agency
+    description: Current GTFS Static agency. Calgary's feed has one agency and no agency_id.
+    columns:
+      - {name: agency_name, data_type: string, data_tests: [not_null]}
+      - {name: agency_url, data_type: string}
+      - {name: agency_timezone, data_type: string}
+      - {name: agency_lang, data_type: string}
+      - {name: agency_phone, data_type: string}
+      - {name: _ingest_date, data_type: date}
+
+  - name: stops
+    description: Current GTFS Static stops.
+    columns:
+      - name: stop_id
+        data_type: string
+        data_tests: [not_null, unique]
+      - {name: stop_code, data_type: string}
+      - {name: stop_name, data_type: string}
+      - {name: stop_desc, data_type: string}
+      - name: stop_lat
+        data_type: double
+        data_tests: [not_null]
+      - name: stop_lon
+        data_type: double
+        data_tests: [not_null]
+      - {name: zone_id, data_type: string}
+      - {name: stop_url, data_type: string}
+      - name: location_type
+        data_type: int
+        data_tests:
+          - accepted_values:
+              arguments: {values: [0, 1, 2, 3, 4], quote: false}
+      - {name: _ingest_date, data_type: date}
+
+  - name: routes
+    description: Current GTFS Static routes.
+    columns:
+      - name: route_id
+        data_type: string
+        data_tests: [not_null, unique]
+      - {name: route_short_name, data_type: string}
+      - {name: route_long_name, data_type: string}
+      - {name: route_desc, data_type: string}
+      - name: route_type
+        data_type: int
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments: {values: [0, 1, 2, 3, 4, 5, 6, 7, 11, 12], quote: false}
+      - {name: route_url, data_type: string}
+      - {name: route_color, data_type: string}
+      - {name: route_text_color, data_type: string}
+      - {name: _ingest_date, data_type: date}
+
+  - name: trips
+    description: Current GTFS Static trips.
+    columns:
+      - name: route_id
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('routes'), field: route_id}
+      - name: service_id
+        data_type: string
+        data_tests: [not_null]
+      - name: trip_id
+        data_type: string
+        data_tests: [not_null, unique]
+      - {name: trip_headsign, data_type: string}
+      - name: direction_id
+        data_type: int
+        data_tests:
+          - accepted_values:
+              arguments: {values: [0, 1], quote: false}
+      - {name: block_id, data_type: string}
+      - name: shape_id
+        data_type: string
+        data_tests:
+          - relationships:
+              arguments: {to: ref('shapes'), field: shape_id}
+      - {name: _ingest_date, data_type: date}
+
+  - name: stop_times
+    description: >
+      Current GTFS Static stop times. arrival_seconds and departure_seconds count
+      from the start of the service day and can exceed 86400.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [trip_id, stop_sequence]}
+    columns:
+      - name: trip_id
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('trips'), field: trip_id}
+      - {name: arrival_time, data_type: string}
+      - {name: departure_time, data_type: string}
+      - {name: arrival_seconds, data_type: int}
+      - {name: departure_seconds, data_type: int}
+      - name: stop_id
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('stops'), field: stop_id}
+      - name: stop_sequence
+        data_type: int
+        data_tests: [not_null]
+      - name: pickup_type
+        data_type: int
+        data_tests:
+          - accepted_values:
+              arguments: {values: [0, 1, 2, 3], quote: false}
+      - name: drop_off_type
+        data_type: int
+        data_tests:
+          - accepted_values:
+              arguments: {values: [0, 1, 2, 3], quote: false}
+      - {name: shape_dist_traveled, data_type: double}
+      - name: timepoint
+        data_type: int
+        data_tests:
+          - accepted_values:
+              arguments: {values: [0, 1], quote: false}
+      - {name: _ingest_date, data_type: date}
+
+  - name: calendar
+    description: Current GTFS Static weekly service calendars.
+    columns:
+      - name: service_id
+        data_type: string
+        data_tests: [not_null, unique]
+      - {name: monday, data_type: boolean}
+      - {name: tuesday, data_type: boolean}
+      - {name: wednesday, data_type: boolean}
+      - {name: thursday, data_type: boolean}
+      - {name: friday, data_type: boolean}
+      - {name: saturday, data_type: boolean}
+      - {name: sunday, data_type: boolean}
+      - name: start_date
+        data_type: date
+        data_tests: [not_null]
+      - name: end_date
+        data_type: date
+        data_tests: [not_null]
+      - {name: _ingest_date, data_type: date}
+
+  - name: calendar_dates
+    description: Current GTFS Static service exceptions.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [service_id, date]}
+    columns:
+      - name: service_id
+        data_type: string
+        data_tests: [not_null]
+      - name: date
+        data_type: date
+        data_tests: [not_null]
+      - name: exception_type
+        data_type: int
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments: {values: [1, 2], quote: false}
+      - {name: _ingest_date, data_type: date}
+
+  - name: shapes
+    description: Current GTFS Static shape points.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [shape_id, shape_pt_sequence]}
+    columns:
+      - name: shape_id
+        data_type: string
+        data_tests: [not_null]
+      - {name: shape_pt_lat, data_type: double}
+      - {name: shape_pt_lon, data_type: double}
+      - name: shape_pt_sequence
+        data_type: int
+        data_tests: [not_null]
+      - {name: shape_dist_traveled, data_type: double}
+      - {name: _ingest_date, data_type: date}

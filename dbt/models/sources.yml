@@ -1,0 +1,14 @@
+sources:
+  - name: bronze
+    description: GTFS Static snapshots loaded by gtfs_static.bronze; every column is source text.
+    schema: bronze
+    tables:
+      - name: gtfs_static_snapshots
+      - name: gtfs_static_agency
+      - name: gtfs_static_stops
+      - name: gtfs_static_routes
+      - name: gtfs_static_trips
+      - name: gtfs_static_stop_times
+      - name: gtfs_static_calendar
+      - name: gtfs_static_calendar_dates
+      - name: gtfs_static_shapes

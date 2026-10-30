@@ -1,0 +1,10 @@
+calgary_transit:
+  target: local
+  outputs:
+    local:
+      # Runs Spark in-process; Spark settings come from SPARK_CONF_DIR.
+      type: spark
+      method: session
+      host: NA  # required by dbt-spark, unused by the session method
+      schema: silver
+      threads: 1

@@ -1,0 +1,17 @@
+name: calgary_transit
+version: "1.0.0"
+profile: calgary_transit
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  calgary_transit:
+    +file_format: delta
+    silver:
+      +schema: silver
+      +materialized: table
+      +contract:
+        enforced: true

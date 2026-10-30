@@ -16,6 +16,12 @@ venv/
 data/
 *.log
 
+# dbt build output
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
+
 # Terraform: state, plans and variable files may contain secrets or
 # resource identifiers
 .terraform/
