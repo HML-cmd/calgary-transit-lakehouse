@@ -1,0 +1,8 @@
+services:
+  spark:
+    build:
+      context: .
+      dockerfile: docker/spark/Dockerfile
+    image: calgary-transit-lakehouse-spark:local
+    volumes:
+      - .:/workspace
