@@ -7,13 +7,14 @@ Gen2.
 ## Project structure
 
 ```
-dbt/                       dbt project: Silver models and tests
+dbt/                       dbt project: Silver and Gold models and tests
 docker/spark/              Local Spark runtime: image, Spark and logging config
 docs/adr/                  Architecture decision records
 docs/contracts/            Data contracts for produced records
 grafana/provisioning/      Grafana data source provisioning
 infra/bootstrap/           Terraform: remote-state storage
 infra/                     Terraform: lake, Key Vault, budget, hard stop, Data Factory
+src/gtfs_rt/               GTFS-Realtime TripUpdates capture and Bronze loader
 src/gtfs_static/           GTFS Static schemas, parsers, validators and Bronze loader
 tests/                     Unit tests
 docker-compose.yml         Local Redpanda broker and console
@@ -43,11 +44,30 @@ az storage blob download --account-name stlakehm34 --container-name raw --auth-m
 
 docker compose -f docker-compose.spark.yml build
 docker compose -f docker-compose.spark.yml run --rm spark python -m gtfs_static.bronze data/raw/gtfs-static/ingest_date=2026-10-26/CT_GTFS.zip
-docker compose -f docker-compose.spark.yml run --rm spark dbt build --project-dir dbt
+docker compose -f docker-compose.spark.yml run --rm spark dbt build --project-dir dbt --exclude stop_time_predictions+
 ```
 
 The snapshot's `ingest_date` folder becomes the Bronze partition, so keep the
-lake's path. To query a table or its Delta history:
+lake's path. The `--exclude` skips the models that need realtime snapshots.
+
+### On-time performance
+
+The Gold marts compare TripUpdates predictions with the schedule. Capture
+snapshots for a while (one a minute is about 54 MB an hour), load the day into
+Bronze, then build:
+
+```
+docker compose -f docker-compose.spark.yml run --rm spark python -m gtfs_rt.capture --minutes 60
+docker compose -f docker-compose.spark.yml run --rm spark python -m gtfs_rt.bronze data/raw/gtfs-rt/trip_updates/ingest_date=2026-11-07
+docker compose -f docker-compose.spark.yml run --rm spark dbt build --project-dir dbt
+```
+
+Snapshots are filed by their UTC date; load each `ingest_date` folder the
+capture wrote. `gold.otp_system_daily` and `gold.otp_route_daily` give on-time
+performance at timepoints (1 minute early to 5 minutes late);
+`gold.delay_route_hourly` gives delay by route and hour.
+
+To query a table or its Delta history:
 
 ```
 docker compose -f docker-compose.spark.yml run --rm spark spark-sql -e "DESCRIBE HISTORY silver.stops"
