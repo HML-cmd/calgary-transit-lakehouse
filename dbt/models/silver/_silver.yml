@@ -184,3 +184,62 @@ models:
         data_tests: [not_null]
       - {name: shape_dist_traveled, data_type: double}
       - {name: _ingest_date, data_type: date}
+
+  - name: stop_time_predictions
+    description: >
+      One row per stop time update per GTFS-RT TripUpdates snapshot, with times
+      as timestamps (UTC) and the feed's -1 placeholders as null.
+    columns:
+      - {name: feed_time, data_type: timestamp, data_tests: [not_null]}
+      - {name: trip_id, data_type: string, data_tests: [not_null]}
+      - {name: route_id, data_type: string}
+      - {name: stop_sequence, data_type: int, data_tests: [not_null]}
+      - {name: stop_id, data_type: string}
+      - name: trip_schedule_relationship
+        data_type: int
+        data_tests:
+          - accepted_values:
+              arguments: {values: [0, 1, 2, 3, 5, 6, 7, 8], quote: false}
+      - name: stop_schedule_relationship
+        data_type: int
+        data_tests:
+          - accepted_values:
+              arguments: {values: [0, 1, 2, 3], quote: false}
+      - {name: predicted_arrival, data_type: timestamp}
+      - {name: predicted_departure, data_type: timestamp}
+      - {name: _ingest_date, data_type: date}
+
+  - name: observed_departures
+    description: >
+      One observed departure per service day, trip and stop: the stop's last
+      prediction before it left the TripUpdates feed, compared with the schedule.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [service_date, trip_id, stop_sequence]}
+    columns:
+      - {name: service_date, data_type: date, data_tests: [not_null]}
+      - name: trip_id
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('trips'), field: trip_id}
+      - {name: route_id, data_type: string, data_tests: [not_null]}
+      - {name: stop_id, data_type: string}
+      - {name: stop_sequence, data_type: int, data_tests: [not_null]}
+      - {name: is_timepoint, data_type: boolean}
+      - {name: scheduled_departure, data_type: timestamp, data_tests: [not_null]}
+      - {name: observed_departure, data_type: timestamp, data_tests: [not_null]}
+      - name: delay_seconds
+        data_type: int
+        data_tests:
+          - not_null
+          - in_range:
+              arguments: {min_value: -3600, max_value: 7200}
+              config: {severity: warn}
+      - name: otp_status
+        data_type: string
+        data_tests:
+          - accepted_values:
+              arguments: {values: [early, on_time, late]}
+      - {name: scheduled_hour, data_type: int}

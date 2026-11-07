@@ -7,11 +7,24 @@ macro-paths: ["macros"]
 test-paths: ["tests"]
 clean-targets: ["target", "dbt_packages"]
 
+vars:
+  # A departure is on time from 1 minute early to 5 minutes late.
+  otp_early_seconds: 60
+  otp_late_seconds: 300
+  # A stop missing from the next snapshot counts as departed only if that
+  # snapshot came within this many seconds; longer gaps are capture outages.
+  max_snapshot_gap_seconds: 120
+
 models:
   calgary_transit:
     +file_format: delta
     silver:
       +schema: silver
+      +materialized: table
+      +contract:
+        enforced: true
+    gold:
+      +schema: gold
       +materialized: table
       +contract:
         enforced: true

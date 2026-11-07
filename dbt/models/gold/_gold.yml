@@ -1,0 +1,61 @@
+models:
+  - name: otp_route_daily
+    description: On-time performance per route and service day, at timepoints.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [service_date, route_id]}
+    columns:
+      - {name: service_date, data_type: date, data_tests: [not_null]}
+      - name: route_id
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('routes'), field: route_id}
+      - {name: route_short_name, data_type: string}
+      - {name: route_long_name, data_type: string}
+      - {name: departures, data_type: bigint}
+      - {name: early, data_type: bigint}
+      - {name: on_time, data_type: bigint}
+      - {name: late, data_type: bigint}
+      - name: otp_pct
+        data_type: double
+        data_tests:
+          - in_range:
+              arguments: {min_value: 0, max_value: 100}
+      - {name: avg_delay_seconds, data_type: double}
+
+  - name: otp_system_daily
+    description: System-wide on-time performance per service day, at timepoints.
+    columns:
+      - {name: service_date, data_type: date, data_tests: [unique, not_null]}
+      - {name: departures, data_type: bigint}
+      - {name: early, data_type: bigint}
+      - {name: on_time, data_type: bigint}
+      - {name: late, data_type: bigint}
+      - name: otp_pct
+        data_type: double
+        data_tests:
+          - in_range:
+              arguments: {min_value: 0, max_value: 100}
+      - {name: avg_delay_seconds, data_type: double}
+      - {name: median_delay_seconds, data_type: int}
+
+  - name: delay_route_hourly
+    description: Departure delay per route, service day and scheduled local hour, at all observed stops.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [service_date, route_id, scheduled_hour]}
+    columns:
+      - {name: service_date, data_type: date, data_tests: [not_null]}
+      - {name: route_id, data_type: string, data_tests: [not_null]}
+      - {name: route_short_name, data_type: string}
+      - name: scheduled_hour
+        data_type: int
+        data_tests:
+          - in_range:
+              arguments: {min_value: 0, max_value: 23}
+      - {name: departures, data_type: bigint}
+      - {name: avg_delay_seconds, data_type: double}
+      - {name: median_delay_seconds, data_type: int}
+      - {name: p90_delay_seconds, data_type: int}

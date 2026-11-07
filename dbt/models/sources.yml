@@ -12,3 +12,5 @@ sources:
       - name: gtfs_static_calendar
       - name: gtfs_static_calendar_dates
       - name: gtfs_static_shapes
+      - name: gtfs_rt_trip_updates
+        description: GTFS-RT TripUpdates snapshots loaded by gtfs_rt.bronze; values as the feed sends them.
