@@ -6,22 +6,17 @@
 - Source feed: Calgary Transit GTFS-RT Vehicle Positions
 - Source URL: https://data.calgary.ca/download/am7c-qe3u/application%2Foctet-stream
 - License: Contains information licensed under the Open Government Licence - City of Calgary.
-- Producer: not yet implemented
+- Producer: `gtfs_rt.collect`, to topic `gtfs-rt.vehicle-positions`, keyed by vehicle_id
 - Consumers: none yet
 
 ## Scope
 
-Defines the decoded JSON shape a vehicle-position collector must produce
-when it parses a VehiclePosition entity from the GTFS-RT protobuf feed.
-Does not cover TripUpdate or ServiceAlert entities.
+Defines the JSON event produced for each VehiclePosition entity. Encoding
+and the envelope fields (`feed_timestamp`, `entity_id`) follow
+[the contract conventions](README.md). Does not cover TripUpdate or Alert
+entities.
 
 ## Schema
-
-### Entity
-
-| Field | Type | Required | Notes |
-| --- | --- | --- | --- |
-| entity_id | string | required | From FeedEntity.id. Unique within a single feed message. |
 
 ### Trip Descriptor
 
@@ -90,7 +85,8 @@ Missing trip_id is valid, must not be treated as malformed.
   in the September 2026 static feed, Chestermere included, plus about 5 km.
   Outside range is invalid.
 - timestamp required. Older than 10 minutes or more than 30 seconds in the
-  future is invalid.
+  future is invalid. In November 2026 most of Calgary's vehicles failed this
+  rule; see [ADR 10](../adr/0010-gtfs-realtime-collectors-emit-json-events-to-redpanda.md).
 - vehicle_id required. Missing is invalid.
 - trip_id unresolved against current static feed is a warning, not invalid.
 
