@@ -53,3 +53,19 @@ services:
             - 8080:8080
         depends_on:
             - redpanda-0
+    collector:
+        build:
+            context: .
+            dockerfile: docker/collector/Dockerfile
+        image: calgary-transit-lakehouse-collector:local
+        container_name: gtfs-rt-collector
+        # Started only when named, so `up` doesn't begin filling data/raw.
+        profiles:
+            - collector
+        volumes:
+            - ./data/raw:/workspace/data/raw
+        networks:
+            - redpanda_network
+        depends_on:
+            - redpanda-0
+        restart: unless-stopped
