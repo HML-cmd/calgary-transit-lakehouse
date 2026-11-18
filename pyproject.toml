@@ -3,6 +3,7 @@ name = "gtfs-pipeline"
 version = "0.1.0"
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "confluent-kafka>=2.16,<3",
     "gtfs-realtime-bindings>=2.2,<3",
     "pandas>=2.2,<3",
 ]
