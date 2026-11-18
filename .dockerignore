@@ -1,0 +1,8 @@
+# Keep local data, environments and history out of image build contexts.
+.git/
+.venv/
+data/
+dbt/target/
+dbt/logs/
+**/.terraform/
+**/__pycache__/
