@@ -83,21 +83,23 @@ def decode_trip_updates(snapshot: bytes, source_file: str) -> list[tuple]:
 
 
 def load_day(spark, day_dir: Path) -> int:
-    import pandas as pd
     from pyspark.sql import functions as F
 
     ingest_date = ingest_date_from_path(day_dir)
-    rows = []
-    for snapshot in sorted(day_dir.glob("*.pb")):
-        rows.extend(decode_trip_updates(snapshot.read_bytes(), snapshot.name))
-    if not rows:
+    if not any(day_dir.glob("*.pb")):
         raise ValueError(f"{day_dir}: no .pb snapshots")
 
+    # Decode in Spark tasks, a batch of files at a time; a day of snapshots
+    # decodes to tens of millions of rows, more than the driver should hold.
+    files = (
+        spark.read.format("binaryFile")
+        .option("pathGlobFilter", "*.pb")
+        .load(str(day_dir.resolve()))
+        .select("path", "content")
+    )
+    rows = files.rdd.flatMap(lambda f: decode_trip_updates(bytes(f.content), f.path.rsplit("/", 1)[-1]))
     schema = ", ".join(f"{name} {kind}" for name, kind in COLUMNS)
-    names = [name for name, _ in COLUMNS]
-    # object dtype keeps None as null; numeric dtypes would turn it into NaN.
-    pdf = pd.DataFrame(rows, columns=names, dtype=object)
-    df = spark.createDataFrame(pdf, schema).withColumn("_ingest_date", F.lit(ingest_date))
+    df = spark.createDataFrame(rows, schema).withColumn("_ingest_date", F.lit(ingest_date))
     spark.sql("CREATE DATABASE IF NOT EXISTS bronze")
     (
         df.write.format("delta")
@@ -106,7 +108,7 @@ def load_day(spark, day_dir: Path) -> int:
         .partitionBy("_ingest_date")
         .saveAsTable(TABLE)
     )
-    return len(rows)
+    return spark.table(TABLE).where(F.col("_ingest_date") == F.lit(ingest_date)).count()
 
 
 def main(argv: list[str] | None = None) -> None:
