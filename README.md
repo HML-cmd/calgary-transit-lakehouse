@@ -8,16 +8,17 @@ Gen2.
 
 ```
 dbt/                       dbt project: Silver and Gold models and tests
+docker/collector/          GTFS-Realtime collector image
 docker/spark/              Local Spark runtime: image, Spark and logging config
 docs/adr/                  Architecture decision records
-docs/contracts/            Data contracts for produced records
+docs/contracts/            Data contracts for produced events
 grafana/provisioning/      Grafana data source provisioning
 infra/bootstrap/           Terraform: remote-state storage
 infra/                     Terraform: lake, Key Vault, budget, hard stop, Data Factory
-src/gtfs_rt/               GTFS-Realtime TripUpdates capture and Bronze loader
+src/gtfs_rt/               GTFS-Realtime collector, TripUpdates capture and Bronze loader
 src/gtfs_static/           GTFS Static schemas, parsers, validators and Bronze loader
 tests/                     Unit tests
-docker-compose.yml         Local Redpanda broker and console
+docker-compose.yml         Local Redpanda broker, console and collector
 docker-compose.observability.yml   Prometheus, Grafana, node_exporter, cAdvisor
 docker-compose.spark.yml   Local Spark container for the Bronze loader and dbt
 ```
@@ -66,6 +67,26 @@ Snapshots are filed by their UTC date; load each `ingest_date` folder the
 capture wrote. `gold.otp_system_daily` and `gold.otp_route_daily` give on-time
 performance at timepoints (1 minute early to 5 minutes late);
 `gold.delay_route_hourly` gives delay by route and hour.
+
+### Realtime events
+
+The collector polls the vehicle positions and TripUpdates feeds, saves each
+new snapshot to `data/raw/gtfs-rt/`, and produces one JSON event per vehicle
+or trip to the topics `gtfs-rt.vehicle-positions` and `gtfs-rt.trip-updates`.
+It runs until stopped and restarts with Docker; expect about 2 GB of disk a
+day, raw snapshots and topics together.
+
+```
+docker compose up -d --build collector
+docker logs -f gtfs-rt-collector
+docker exec redpanda-0 rpk topic consume gtfs-rt.vehicle-positions -n 1
+docker compose stop collector
+```
+
+The console at http://localhost:8080 shows the topics and their messages. The
+event fields are defined in [docs/contracts](docs/contracts). The collector
+writes TripUpdates in the layout `gtfs_rt.capture` uses, so a day it collected
+can be loaded into Bronze and the on-time performance marts as above.
 
 To query a table or its Delta history:
 
