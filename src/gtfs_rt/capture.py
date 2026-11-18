@@ -69,7 +69,8 @@ def fetch_snapshot(fetcher=fetch, attempts: int = ATTEMPTS, pause: float = RETRY
             return body
         except Exception as error:
             if attempt == attempts:
-                raise RuntimeError(f"{error} (first bytes {body[:8].hex()!r})") from error
+                detail = f" ({len(body)} bytes, first bytes {body[:8].hex()!r})" if body else ""
+                raise RuntimeError(f"{error}{detail}") from error
             time.sleep(pause)
 
 

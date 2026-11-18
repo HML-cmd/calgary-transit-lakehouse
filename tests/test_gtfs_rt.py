@@ -6,11 +6,10 @@ arrival.time = -1 at a trip's first stop.
 import gzip
 from pathlib import Path
 
+import pytest
 from google.transit import gtfs_realtime_pb2
 
 from gtfs_rt.bronze import COLUMNS, decode_trip_updates
-import pytest
-
 from gtfs_rt.capture import decompress, fetch_snapshot, save_snapshot, snapshot_path
 
 FEED_TS = 1794073942  # 2026-11-07T17:52:22Z
@@ -92,5 +91,5 @@ def test_fetch_retries_until_the_body_parses():
 
 
 def test_fetch_gives_up_after_the_last_attempt():
-    with pytest.raises(RuntimeError, match="first bytes"):
+    with pytest.raises(RuntimeError, match="12 bytes, first bytes"):
         fetch_snapshot(lambda: b"not protobuf", attempts=2, pause=0)
