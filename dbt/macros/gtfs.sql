@@ -13,3 +13,11 @@
 {% macro gtfs_date(column) -%}
     to_date({{ column }}, 'yyyyMMdd')
 {%- endmacro %}
+
+{# A GTFS time on a service date, as a UTC timestamp. GTFS times count from noon minus 12 hours, which stays correct on days the clocks change. #}
+{% macro gtfs_scheduled_time(service_date, seconds, tz) -%}
+    timestamp_seconds(
+        unix_timestamp(to_utc_timestamp(cast({{ service_date }} as timestamp) + interval 12 hours, {{ tz }}))
+        - 43200 + {{ seconds }}
+    )
+{%- endmacro %}

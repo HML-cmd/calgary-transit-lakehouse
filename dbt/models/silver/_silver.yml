@@ -187,8 +187,9 @@ models:
 
   - name: stop_time_predictions
     description: >
-      One row per stop time update per GTFS-RT TripUpdates snapshot, with times
-      as timestamps (UTC) and the feed's -1 placeholders as null.
+      One row per stop time update per GTFS-RT TripUpdates snapshot, from the
+      streaming Silver table, with times as timestamps (UTC) and the feed's -1
+      placeholders as null.
     columns:
       - {name: feed_time, data_type: timestamp, data_tests: [not_null]}
       - {name: trip_id, data_type: string, data_tests: [not_null]}
@@ -196,18 +197,19 @@ models:
       - {name: stop_sequence, data_type: int, data_tests: [not_null]}
       - {name: stop_id, data_type: string}
       - name: trip_schedule_relationship
-        data_type: int
+        data_type: string
         data_tests:
           - accepted_values:
-              arguments: {values: [0, 1, 2, 3, 5, 6, 7, 8], quote: false}
+              arguments:
+                values: [SCHEDULED, ADDED, UNSCHEDULED, CANCELED, REPLACEMENT, DUPLICATED, DELETED, NEW]
       - name: stop_schedule_relationship
-        data_type: int
+        data_type: string
         data_tests:
           - accepted_values:
-              arguments: {values: [0, 1, 2, 3], quote: false}
+              arguments: {values: [SCHEDULED, SKIPPED, NO_DATA, UNSCHEDULED]}
       - {name: predicted_arrival, data_type: timestamp}
       - {name: predicted_departure, data_type: timestamp}
-      - {name: _ingest_date, data_type: date}
+      - {name: feed_date, data_type: date}
 
   - name: observed_departures
     description: >
@@ -243,3 +245,24 @@ models:
           - accepted_values:
               arguments: {values: [early, on_time, late]}
       - {name: scheduled_hour, data_type: int}
+
+  - name: scheduled_departures
+    description: >
+      Every scheduled departure from a timepoint on the service days that have
+      observed departures, from calendar.txt and calendar_dates.txt.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [service_date, trip_id, stop_sequence]}
+    columns:
+      - {name: service_date, data_type: date, data_tests: [not_null]}
+      - name: trip_id
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('trips'), field: trip_id}
+      - {name: route_id, data_type: string, data_tests: [not_null]}
+      - {name: direction_id, data_type: int}
+      - {name: stop_id, data_type: string, data_tests: [not_null]}
+      - {name: stop_sequence, data_type: int, data_tests: [not_null]}
+      - {name: scheduled_departure, data_type: timestamp, data_tests: [not_null]}

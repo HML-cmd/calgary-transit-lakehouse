@@ -35,23 +35,19 @@ predictions as (
         on st.trip_id = p.trip_id and st.stop_sequence = p.stop_sequence
     join {{ ref('trips') }} t on t.trip_id = p.trip_id
     cross join timezone z
-    where p.trip_schedule_relationship = 0  -- SCHEDULED
-      and p.stop_schedule_relationship = 0
+    where p.trip_schedule_relationship = 'SCHEDULED'
+      and p.stop_schedule_relationship = 'SCHEDULED'
       and coalesce(p.predicted_departure, p.predicted_arrival) is not null
 ),
 
 -- The feed carries no service date. A trip runs at most once per service day,
 -- so the service date is whichever of today and yesterday (local) puts the
--- scheduled departure closest to the prediction. GTFS times count from noon
--- minus 12 hours, which stays correct on days the clocks change.
+-- scheduled departure closest to the prediction.
 candidates as (
     select
         p.*,
         d.service_date,
-        timestamp_seconds(
-            unix_timestamp(to_utc_timestamp(cast(d.service_date as timestamp) + interval 12 hours, p.tz))
-            - 43200 + p.departure_seconds
-        ) as scheduled_departure
+        {{ gtfs_scheduled_time('d.service_date', 'p.departure_seconds', 'p.tz') }} as scheduled_departure
     from predictions p
     lateral view explode(array(p.local_date, date_sub(p.local_date, 1))) d as service_date
 ),
@@ -77,7 +73,8 @@ last_seen as (
             *,
             row_number() over (
                 partition by service_date, trip_id, stop_sequence
-                order by feed_time desc
+                -- A snapshot can list a trip twice; take the later prediction.
+                order by feed_time desc, predicted_departure desc
             ) as latest
         from dated
     )
