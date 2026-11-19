@@ -11,8 +11,9 @@ import pytest
 from confluent_kafka import KafkaError, KafkaException
 from google.transit import gtfs_realtime_pb2
 
-from gtfs_rt.collect import Feed, ensure_topics, produce, run
+from gtfs_rt.collect import Feed, ensure_topics, produce, producer_config, run
 from gtfs_rt.events import to_json, trip_update_events, vehicle_position_events
+from gtfs_rt.replay import replay
 
 FEED_TS = 1794271752  # 2026-11-10T00:49:12Z
 VP_URL = "vp"
@@ -209,3 +210,20 @@ def test_existing_topics_are_left_alone():
 def test_other_topic_errors_are_raised():
     with pytest.raises(KafkaException):
         ensure_topics(FakeAdmin([failed(KafkaError._TIMED_OUT), failed(KafkaError._TIMED_OUT)]), FEEDS)
+
+
+def test_event_hubs_producer_authenticates_and_sends_uncompressed():
+    config = producer_config("ns.servicebus.windows.net:9093", "Endpoint=sb://ns/;SharedAccessKey=k")
+    assert config["sasl.username"] == "$ConnectionString"
+    assert config["security.protocol"] == "SASL_SSL"
+    assert config["compression.type"] == "none"
+    assert producer_config("localhost:19092")["compression.type"] == "zstd"
+
+
+def test_replay_produces_what_the_collector_produced(tmp_path):
+    snapshot = tmp_path / f"{FEED_TS}.pb"
+    snapshot.write_bytes(vehicle_feed().SerializeToString())
+    collected, replayed = FakeProducer(), FakeProducer()
+    produce(collected, "gtfs-rt.vehicle-positions", vehicle_position_events(vehicle_feed()))
+    replay(replayed, "vehicle_positions", [snapshot])
+    assert replayed.records == collected.records

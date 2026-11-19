@@ -12,6 +12,7 @@ than a few seconds. A poll that fails is retried every RETRY_SECONDS until the
 next scheduled poll, without holding up the other feed.
 """
 import argparse
+import os
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -73,7 +74,7 @@ def produce(producer, topic: str, events: list[tuple[str | None, dict]]) -> None
                            + (f": {failures[0]}" if failures else ""))
 
 
-def collect_once(feed: Feed, producer, raw_root: Path, last_timestamp: int | None, fetcher=fetch) -> tuple[int, int]:
+def collect_once(feed: Feed, producer, raw_root: Path | None, last_timestamp: int | None, fetcher=fetch) -> tuple[int, int]:
     """Fetch the feed; if its header timestamp is new, save it and emit its events.
 
     Returns the header timestamp and the number of events emitted.
@@ -84,13 +85,14 @@ def collect_once(feed: Feed, producer, raw_root: Path, last_timestamp: int | Non
     timestamp = message.header.timestamp
     if timestamp == last_timestamp:
         return timestamp, 0
-    save_snapshot(raw_root / feed.name, snapshot)
+    if raw_root is not None:
+        save_snapshot(raw_root / feed.name, snapshot)
     events = feed.to_events(message)
     produce(producer, feed.topic, events)
     return timestamp, len(events)
 
 
-def run(producer, feeds=FEEDS, raw_root: Path = RAW_ROOT, minutes: float | None = None,
+def run(producer, feeds=FEEDS, raw_root: Path | None = RAW_ROOT, minutes: float | None = None,
         fetcher=fetch, clock=time.monotonic, sleep=time.sleep) -> None:
     start = clock()
     deadline = None if minutes is None else start + minutes * 60
@@ -135,23 +137,49 @@ def ensure_topics(admin, feeds=FEEDS) -> None:
                 raise
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Emit GTFS-RT snapshots as JSON events to Kafka.")
-    parser.add_argument("--bootstrap-servers", default="localhost:19092")
-    parser.add_argument("--minutes", type=float, help="stop after this long (default: run until stopped)")
-    args = parser.parse_args(argv)
-
-    ensure_topics(AdminClient({"bootstrap.servers": args.bootstrap_servers}))
-    producer = Producer({
-        "bootstrap.servers": args.bootstrap_servers,
+def producer_config(bootstrap_servers: str, sasl_password: str | None = None) -> dict:
+    config = {
+        "bootstrap.servers": bootstrap_servers,
         "client.id": "gtfs-rt-collector",
         # Idempotence implies acks=all and keeps retries from writing duplicates.
         "enable.idempotence": True,
         "compression.type": "zstd",
         "linger.ms": 50,
-    })
+    }
+    if sasl_password:
+        # Event Hubs' Kafka endpoint: the connection string is the password,
+        # the Standard tier accepts only uncompressed batches, and the rest are
+        # its recommended settings (it closes connections idle for 240 s).
+        config |= {
+            "security.protocol": "SASL_SSL",
+            "sasl.mechanisms": "PLAIN",
+            "sasl.username": "$ConnectionString",
+            "sasl.password": sasl_password,
+            "compression.type": "none",
+            "socket.keepalive.enable": True,
+            "metadata.max.age.ms": 180000,
+            "request.timeout.ms": 60000,
+        }
+    return config
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Emit GTFS-RT snapshots as JSON events to Kafka.")
+    parser.add_argument("--bootstrap-servers", default="localhost:19092")
+    parser.add_argument("--minutes", type=float, help="stop after this long (default: run until stopped)")
+    parser.add_argument("--sasl-password-env",
+                        help="environment variable holding an Event Hubs connection string; "
+                             "its event hubs must already exist")
+    parser.add_argument("--no-raw", action="store_true",
+                        help="don't save snapshots, when another collector already does")
+    args = parser.parse_args(argv)
+    sasl_password = os.environ[args.sasl_password_env] if args.sasl_password_env else None
+
+    if not sasl_password:
+        ensure_topics(AdminClient({"bootstrap.servers": args.bootstrap_servers}))
+    producer = Producer(producer_config(args.bootstrap_servers, sasl_password))
     try:
-        run(producer, minutes=args.minutes)
+        run(producer, raw_root=None if args.no_raw else RAW_ROOT, minutes=args.minutes)
     except KeyboardInterrupt:
         pass
     finally:
