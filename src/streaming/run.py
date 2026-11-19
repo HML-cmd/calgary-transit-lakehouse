@@ -2,9 +2,11 @@
 Structured Streaming jobs for the GTFS-Realtime topics. For each feed:
 
 - bronze: Kafka topic -> bronze.rt_<feed>, every event as received, with its
-  Kafka partition, offset and timestamp (ingestion time);
+  Kafka partition, offset and timestamp (ingestion time), and the text of any
+  that isn't JSON of the feed's schema; kept for --keep-bronze-days;
 - silver: bronze.rt_<feed> -> silver.rt_<feed>, deduplicated and routed by
-  event time; events behind the watermark go to silver.rt_<feed>_late;
+  event time; events behind the watermark go to silver.rt_<feed>_late, and
+  events that break the feed's contract to silver.rt_<feed>_quarantine;
 - gold (vehicle positions only): silver -> gold.rt_vehicles_active_minutely,
   vehicles seen per one-minute event-time window, written once the window is
   behind the watermark.
@@ -20,14 +22,16 @@ names Unity Catalog tables instead.
 """
 import argparse
 import os
+from datetime import date, datetime, timedelta, timezone
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.streaming import StreamingQueryListener
+from pyspark.sql.types import StringType, StructField, StructType
 
 from streaming import router
 from streaming.feeds import FEEDS, StreamFeed
-from streaming.router import WATERMARK_DELAY, Tables
+from streaming.router import WATERMARK_DELAY
 
 # Caps a batch after downtime, so catching up doesn't need one huge batch.
 MAX_OFFSETS_PER_TRIGGER = 100_000
@@ -86,16 +90,42 @@ def kafka_options(bootstrap_servers: str, topic: str, sasl_password: str | None 
 
 
 def parse(kafka: DataFrame, feed: StreamFeed) -> DataFrame:
+    """The events' fields, where they came from in Kafka, and _corrupt_record:
+    the record's text when it isn't JSON of the feed's schema, else null."""
+    text = F.col("value").cast("string")
+    schema = StructType(feed.schema.fields + [StructField("_corrupt_record", StringType())])
     return (
         kafka.select(
-            F.from_json(F.col("value").cast("string"), feed.schema).alias("e"),
+            F.from_json(text, schema, {"columnNameOfCorruptRecord": "_corrupt_record"}).alias("e"),
+            text.alias("_text"),
             F.col("timestamp").alias("_ingest_time"),
             F.col("partition").alias("_kafka_partition"),
             F.col("offset").alias("_kafka_offset"),
         )
-        .select("e.*", "_ingest_time", "_kafka_partition", "_kafka_offset")
-        .withColumn("_ingest_date", F.to_date("_ingest_time"))
+        .select(
+            *(f"e.{f.name}" for f in feed.schema.fields),
+            "_ingest_time", "_kafka_partition", "_kafka_offset",
+            F.to_date("_ingest_time").alias("_ingest_date"),
+            # An empty record parses to no struct at all.
+            F.when(F.col("e").isNull(), F.coalesce("_text", F.lit("")))
+            .otherwise(F.col("e._corrupt_record")).alias("_corrupt_record"),
+        )
     )
+
+
+def bronze_columns(feed: StreamFeed) -> list[str]:
+    fields = [f"`{f.name}` {f.dataType.simpleString()}" for f in feed.schema.fields]
+    return fields + ["_ingest_time timestamp", "_kafka_partition int", "_kafka_offset bigint",
+                     "_ingest_date date", "_corrupt_record string"]
+
+
+def create_or_extend(spark, target: str, columns: list[str], partition: str) -> None:
+    """Create the table, or add the columns an older version of it lacks."""
+    spark.sql(f"create table if not exists {target} ({', '.join(columns)}) using delta partitioned by ({partition})")
+    existing = set(spark.table(target).columns)
+    missing = [c for c in columns if c.split()[0].strip("`") not in existing]
+    if missing:
+        spark.sql(f"alter table {target} add columns ({', '.join(missing)})")
 
 
 def _trigger(writer, available_now: bool, seconds: int):
@@ -106,10 +136,7 @@ def start_bronze(spark, feed: StreamFeed, args, sasl_password=None):
     name = f"bronze_{feed.name}"
     target = table(args, f"bronze.rt_{feed.name}")
     # Created up front so the silver query can start reading it at once.
-    fields = ", ".join(f"`{f.name}` {f.dataType.simpleString()}" for f in feed.schema.fields)
-    spark.sql(f"create table if not exists {target} ({fields}, _ingest_time timestamp, "
-              "_kafka_partition int, _kafka_offset bigint, _ingest_date date) "
-              "using delta partitioned by (_ingest_date)")
+    create_or_extend(spark, target, bronze_columns(feed), "_ingest_date")
     kafka = spark.readStream.format("kafka").options(**kafka_options(args.bootstrap_servers, feed.topic, sasl_password)).load()
     writer = (parse(kafka, feed).writeStream.format("delta").queryName(name)
               .option("checkpointLocation", f"{args.checkpoint_root}/{name}"))
@@ -118,11 +145,7 @@ def start_bronze(spark, feed: StreamFeed, args, sasl_password=None):
 
 def start_silver(spark, feed: StreamFeed, args):
     name = f"silver_{feed.name}"
-    tables = Tables(
-        silver=table(args, f"silver.rt_{feed.name}"),
-        late=table(args, f"silver.rt_{feed.name}_late"),
-        progress=table(args, "silver.rt_watermarks"),
-    )
+    tables = router.feed_tables(feed, lambda t: table(args, t))
     router.create_tables(spark, feed, tables)
     writer = (read_stream(spark, args, f"bronze.rt_{feed.name}")
               .writeStream.queryName(name)
@@ -196,7 +219,34 @@ def run(spark: SparkSession, args, sasl_password: str | None = None) -> None:
         return
     for stage in stages:
         stage()
-    spark.streams.awaitAnyTermination()
+    trimmed = None
+    while True:
+        today = datetime.now(timezone.utc).date()
+        if args.keep_bronze_days and trimmed != today:
+            try:
+                trim_bronze(spark, args, feeds, today)
+                trimmed = today
+            except Exception as error:  # retried next hour; ingestion carries on
+                print(f"bronze retention failed: {error}", flush=True)
+        if spark.streams.awaitAnyTermination(3600):
+            return
+
+
+def trim_bronze(spark: SparkSession, args, feeds, today: date) -> None:
+    """Delete Bronze days older than --keep-bronze-days, and the files they leave.
+
+    The raw snapshots, not Bronze, are what a backfill rebuilds from, and the
+    Silver queries skip the delete commits.
+    """
+    cutoff = today - timedelta(days=args.keep_bronze_days)
+    # VACUUM normally waits 7 days more before removing deleted files. No
+    # reader needs these days, so a day is enough.
+    spark.conf.set("spark.databricks.delta.retentionDurationCheck.enabled", "false")
+    for feed in feeds:
+        target = table(args, f"bronze.rt_{feed.name}")
+        spark.sql(f"delete from {target} where _ingest_date < date'{cutoff.isoformat()}'")
+        spark.sql(f"vacuum {target} retain 24 hours")
+    print(f"bronze: kept {args.keep_bronze_days} days, from {cutoff}", flush=True)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -212,6 +262,8 @@ def parser() -> argparse.ArgumentParser:
                    help="process what's available, then stop")
     p.add_argument("--sasl-password-env",
                    help="environment variable holding an Event Hubs connection string")
+    p.add_argument("--keep-bronze-days", type=int, default=7,
+                   help="while running continuously, delete Bronze days older than this each day; 0 keeps all")
     return p
 
 

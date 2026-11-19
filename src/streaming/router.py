@@ -1,6 +1,12 @@
 """
-Route each micro-batch of a feed's Bronze events into its Silver table or,
-when they arrive behind the watermark, into its _late table.
+Route each micro-batch of a feed's Bronze events into its Silver table, its
+_late table when they arrive behind the watermark, or its _quarantine table
+when they break the feed's contract.
+
+An event is quarantined when it isn't JSON of the feed's schema, lacks its
+envelope (feed_timestamp, entity_id), or breaks one of the contract's rules
+(feeds.py). It keeps the reasons and its text as received, and goes nowhere
+else, so it never moves the watermark.
 
 Spark's own watermark drops late rows without a trace, so the router applies
 the same rule itself: the watermark for batch N is the latest event time seen
@@ -24,13 +30,21 @@ WATERMARK_DELAY = timedelta(minutes=10)
 BRONZE_ONLY = ("_kafka_partition", "_kafka_offset", "_ingest_date")
 PROGRESS_COLUMNS = "query string, batch_id bigint, watermark timestamp, max_event_time timestamp"
 LATE_COLUMNS = "watermark timestamp, lateness_seconds bigint, batch_id bigint"
+QUARANTINE_COLUMNS = "reasons array<string>, raw_value string, batch_id bigint"
 
 
 @dataclass(frozen=True)
 class Tables:
     silver: str
     late: str
+    quarantine: str
     progress: str
+
+
+def feed_tables(feed: StreamFeed, table) -> Tables:
+    """The feed's Silver tables; table maps a name such as silver.rt_trip_updates to its identifier."""
+    silver = f"silver.rt_{feed.name}"
+    return Tables(table(silver), table(f"{silver}_late"), table(f"{silver}_quarantine"), table("silver.rt_watermarks"))
 
 
 def next_watermark(previous_max_event_time: datetime | None) -> datetime | None:
@@ -46,6 +60,29 @@ def with_event_time(events: DataFrame, feed: StreamFeed) -> DataFrame:
         .withColumn("event_date", F.to_date("event_time"))
         .withColumn("record_id", F.sha2(F.to_json(F.struct(*feed.identity)), 256))
     )
+
+
+def check(events: DataFrame, feed: StreamFeed) -> DataFrame:
+    """Adds reasons: the rules each event breaks, empty when it meets the contract."""
+    rules = [
+        ("missing feed_timestamp", F.col("feed_timestamp").isNull()),
+        ("missing entity_id", F.col("entity_id").isNull()),
+        *feed.rules(),
+    ]
+    broken = F.filter(F.array(*(F.when(rule, F.lit(reason)) for reason, rule in rules)), lambda r: r.isNotNull())
+    # A malformed event's fields are all null, so the other reasons add nothing.
+    return events.withColumn(
+        "reasons", F.when(F.col("_corrupt_record").isNotNull(), F.array(F.lit("malformed JSON"))).otherwise(broken))
+
+
+def split_valid(events: DataFrame, feed: StreamFeed) -> tuple[DataFrame, DataFrame]:
+    """(events that meet the contract, the rest with raw_value, their text as received)."""
+    valid = events.where(F.size("reasons") == 0).drop("reasons", "_corrupt_record")
+    fields = [f.name for f in feed.schema.fields]
+    rejected = (events.where(F.size("reasons") > 0)
+                .withColumn("raw_value", F.coalesce("_corrupt_record", F.to_json(F.struct(*fields))))
+                .drop("_corrupt_record"))
+    return valid, rejected
 
 
 def first_per_record(events: DataFrame) -> DataFrame:
@@ -65,6 +102,7 @@ def create_tables(spark: SparkSession, feed: StreamFeed, tables: Tables) -> None
     columns = silver_columns(feed)
     spark.sql(f"create table if not exists {tables.silver} ({columns}) using delta partitioned by (event_date)")
     spark.sql(f"create table if not exists {tables.late} ({columns}, {LATE_COLUMNS}) using delta partitioned by (event_date)")
+    spark.sql(f"create table if not exists {tables.quarantine} ({columns}, {QUARANTINE_COLUMNS}) using delta")
 
 
 def _watermark(spark: SparkSession, tables: Tables, query: str, batch_id: int, events: DataFrame):
@@ -92,9 +130,18 @@ def _watermark(spark: SparkSession, tables: Tables, query: str, batch_id: int, e
 
 
 def route(spark: SparkSession, feed: StreamFeed, tables: Tables, query: str, batch: DataFrame, batch_id: int) -> None:
-    events = with_event_time(batch, feed).cache()
+    checked = check(with_event_time(batch, feed), feed).cache()
     try:
+        events, rejected = split_valid(checked, feed)
         watermark = _watermark(spark, tables, query, batch_id, events)
+
+        (rejected.withColumn("batch_id", F.lit(batch_id).cast("long"))
+         .write.format("delta").mode("append")
+         .option("txnAppId", f"{query}-quarantine").option("txnVersion", batch_id)
+         .saveAsTable(tables.quarantine))
+        quarantined = rejected.count()
+        if quarantined:
+            print(f"{query} batch {batch_id}: {quarantined} events quarantined", flush=True)
         if watermark is None:
             on_time, late = events, events.limit(0)
         else:
@@ -120,4 +167,4 @@ def route(spark: SparkSession, feed: StreamFeed, tables: Tables, query: str, bat
          .whenNotMatchedInsertAll()
          .execute())
     finally:
-        events.unpersist()
+        checked.unpersist()

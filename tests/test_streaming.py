@@ -56,7 +56,8 @@ def bronze(spark, feed, events):
     """A Bronze batch: the events as the bronze query would have parsed them."""
     from streaming.run import parse
 
-    rows = [(json.dumps(e).encode(), datetime(2026, 11, 18, 21, 30), 0, i) for i, e in enumerate(events)]
+    rows = [(e if isinstance(e, bytes) else json.dumps(e).encode(), datetime(2026, 11, 18, 21, 30), 0, i)
+            for i, e in enumerate(events)]
     kafka = spark.createDataFrame(rows, "value binary, timestamp timestamp, partition int, offset bigint")
     return parse(kafka, feed)
 
@@ -94,7 +95,8 @@ def tables(request):
     from streaming.router import Tables
 
     name = request.node.name[5:40]
-    return Tables(silver=f"silver_{name}", late=f"late_{name}", progress=f"progress_{name}")
+    return Tables(silver=f"silver_{name}", late=f"late_{name}", quarantine=f"quarantine_{name}",
+                  progress=f"progress_{name}")
 
 
 def route(spark, feed_name, tables, batch_id, events):
@@ -162,3 +164,58 @@ def test_two_updates_for_one_trip_in_a_snapshot_are_both_kept(spark, tables):
     route(spark, "trip_updates", tables, 0, [update([1, 2]), update(range(1, 51)), update([1, 2])])
     sizes = sorted(len(r.stop_time_updates) for r in spark.table(tables.silver).collect())
     assert sizes == [2, 50]
+
+
+@needs_spark
+def test_events_that_break_the_contract_are_quarantined_with_their_reasons(spark, tables):
+    events = [
+        vehicle("1340", FEED_TS, FEED_TS - 10),
+        b"not json",
+        {**vehicle("1467", FEED_TS), "feed_timestamp": "yesterday"},
+        {**vehicle("8352", FEED_TS + 600), "vehicle_id": None},
+        {**vehicle("8203", FEED_TS + 600), "latitude": 0.0, "longitude": 0.0},
+        {key: value for key, value in vehicle("8575", FEED_TS + 600).items() if key != "longitude"},
+    ]
+    route(spark, "vehicle_positions", tables, 0, events)
+
+    assert [r.vehicle_id for r in spark.table(tables.silver).collect()] == ["1340"]
+    quarantined = {r.raw_value: r.reasons for r in spark.table(tables.quarantine).collect()}
+    assert sorted(quarantined.values()) == [
+        ["malformed JSON"], ["malformed JSON"], ["missing vehicle_id"],
+        ["position missing latitude or longitude"], ["position outside Calgary"],
+    ]
+    assert quarantined["not json"] == ["malformed JSON"]
+    # Quarantined events don't move the watermark: the latest event time is 1340's.
+    progress = spark.table(tables.progress).collect()
+    assert progress[0].max_event_time == datetime.utcfromtimestamp(FEED_TS - 10)
+
+
+@needs_spark
+def test_every_injected_fault_breaks_the_rule_it_names(spark):
+    from streaming.faults import FAULTS, tag
+    from streaming.feeds import FEEDS
+    from streaming.router import check, with_event_time
+
+    for n, fault in enumerate(FAULTS, 1):
+        feed = FEEDS[fault.feed]
+        row = check(with_event_time(bronze(spark, feed, [fault.payload(tag(1, n), FEED_TS)]), feed), feed).first()
+        assert row.reasons == [fault.reason], fault.name
+
+
+@needs_spark
+def test_bronze_keeps_its_last_days(spark, tmp_path):
+    import argparse
+    from datetime import date
+
+    from streaming.feeds import FEEDS
+    from streaming.run import bronze_columns, create_or_extend, table, trim_bronze
+
+    args = argparse.Namespace(catalog=None, table_root=str(tmp_path), keep_bronze_days=7)
+    feed = FEEDS["vehicle_positions"]
+    target = table(args, "bronze.rt_vehicle_positions")
+    create_or_extend(spark, target, bronze_columns(feed), "_ingest_date")
+    for day in ("2026-11-11", "2026-11-12", "2026-11-19"):
+        spark.sql(f"insert into {target} (feed_timestamp, _ingest_date) values (1, date'{day}')")
+    trim_bronze(spark, args, [feed], date(2026, 11, 19))
+    kept = sorted(r._ingest_date.isoformat() for r in spark.table(target).collect())
+    assert kept == ["2026-11-12", "2026-11-19"]

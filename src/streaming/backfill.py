@@ -6,9 +6,10 @@ Each snapshot is decoded with the collector's own code, so it gives the same
 events, and parsed as the streaming jobs parse them. Snapshots are replayed in
 the order they were published: an event is late when its event time is more
 than WATERMARK_DELAY behind the latest event time of the snapshots before it.
-Repeats are dropped on record_id, keeping the first, as the live jobs do. The
-result depends only on the raw files and these rules, so a rerun gives the
-same rows, whatever batches the live jobs happened to run.
+Events that break the contract are quarantined, and repeats are dropped on
+record_id, keeping the first, as the live jobs do. The result depends only on
+the raw files and these rules, so a rerun gives the same rows, whatever
+batches the live jobs happened to run.
 
 Partitions for the requested event dates are overwritten (replaceWhere), so a
 rerun replaces rather than adds. Snapshots from CONTEXT before and after the
@@ -28,7 +29,9 @@ from pyspark.sql import functions as F
 
 from gtfs_rt.capture import decompress, is_snapshot, snapshot_timestamp
 from streaming.feeds import FEEDS, StreamFeed
-from streaming.router import LATE_COLUMNS, WATERMARK_DELAY, first_per_record, with_event_time
+from streaming.router import (
+    LATE_COLUMNS, QUARANTINE_COLUMNS, WATERMARK_DELAY, check, feed_tables, first_per_record, split_valid, with_event_time,
+)
 from streaming.run import parse, vehicles_per_minute
 
 CONTEXT = WATERMARK_DELAY + timedelta(minutes=5)
@@ -81,7 +84,7 @@ def raw_events(spark: SparkSession, feed: StreamFeed, raw_root: Path, start: dat
         F.lit(None).cast("int").alias("partition"),
         F.lit(None).cast("bigint").alias("offset"),
     )
-    return with_event_time(parse(kafka, feed), feed)
+    return check(with_event_time(parse(kafka, feed), feed), feed)
 
 
 def route(events: DataFrame) -> tuple[DataFrame, DataFrame]:
@@ -102,6 +105,10 @@ def route(events: DataFrame) -> tuple[DataFrame, DataFrame]:
         .withColumn("batch_id", F.lit(None).cast("long"))
     )
     return first_per_record(on_time), late
+
+
+def _names(columns: str) -> list[str]:
+    return [c.split()[0] for c in columns.split(", ")]
 
 
 def overwrite(df: DataFrame, table: str, condition: str) -> None:
@@ -137,14 +144,18 @@ def backfill(spark: SparkSession, feed: StreamFeed, raw_root: Path, table, start
         raise SystemExit(f"{raw_root}: no raw {feed.name} snapshots for {start} to {end}")
     events = events.cache()
     try:
-        on_time, late = route(events)
+        valid, rejected = split_valid(events, feed)
+        on_time, late = route(valid)
         dates = f"event_date between '{start.isoformat()}' and '{end.isoformat()}'"
-        silver, late_table = f"silver.rt_{feed.name}", f"silver.rt_{feed.name}_late"
-        columns = spark.table(table(silver)).columns
-        late_columns = [c.split()[0] for c in LATE_COLUMNS.split(", ")]
-        overwrite(on_time.where(dates).select(*columns), table(silver), dates)
-        overwrite(late.where(dates).select(*columns, *late_columns), table(late_table), dates)
-        written = {name: fingerprint(spark.table(table(name)).where(dates)) for name in (silver, late_table)}
+        silver = f"silver.rt_{feed.name}"
+        names = (silver, f"{silver}_late", f"{silver}_quarantine")
+        tables = feed_tables(feed, table)
+        columns = spark.table(tables.silver).columns
+        overwrite(on_time.where(dates).select(*columns), tables.silver, dates)
+        overwrite(late.where(dates).select(*columns, *_names(LATE_COLUMNS)), tables.late, dates)
+        overwrite(rejected.withColumn("batch_id", F.lit(None).cast("long")).where(dates)
+                  .select(*columns, *_names(QUARANTINE_COLUMNS)), tables.quarantine, dates)
+        written = {name: fingerprint(spark.table(table(name)).where(dates)) for name in names}
 
         if feed.name == "vehicle_positions":
             gold = "gold.rt_vehicles_active_minutely"
@@ -171,7 +182,7 @@ def compare(spark: SparkSession, feed: StreamFeed, table, other, day: date) -> l
 
 
 def main(argv: list[str] | None = None) -> None:
-    from streaming.router import Tables, create_tables
+    from streaming.router import create_tables
     from streaming.run import table as table_name
 
     parser = argparse.ArgumentParser(description="Rebuild streaming Silver and Gold days from raw snapshots.")
@@ -202,8 +213,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         for name in args.feeds:
             feed = FEEDS[name]
-            create_tables(spark, feed, Tables(table(f"silver.rt_{name}"), table(f"silver.rt_{name}_late"),
-                                              table("silver.rt_watermarks")))
+            create_tables(spark, feed, feed_tables(feed, table))
             # A day at a time, which keeps memory to one day's snapshots.
             for n in range((args.end - args.start).days + 1):
                 day = args.start + timedelta(days=n)
