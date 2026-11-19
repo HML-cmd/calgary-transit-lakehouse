@@ -7,7 +7,7 @@
 - Source URL: https://data.calgary.ca/download/am7c-qe3u/application%2Foctet-stream
 - License: Contains information licensed under the Open Government Licence - City of Calgary.
 - Producer: `gtfs_rt.collect`, to topic `gtfs-rt.vehicle-positions`, keyed by vehicle_id
-- Consumers: none yet
+- Consumers: `streaming.run`, into the Bronze and Silver streaming tables
 
 ## Scope
 
