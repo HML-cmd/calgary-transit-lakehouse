@@ -131,17 +131,21 @@ def start_silver(spark, feed: StreamFeed, args):
     return _trigger(writer, args.available_now, args.trigger_seconds).start()
 
 
-def start_gold(spark, args):
-    name = "gold_vehicles_active_minutely"
-    delay = f"{int(WATERMARK_DELAY.total_seconds())} seconds"
-    counts = (
-        read_stream(spark, args, "silver.rt_vehicle_positions")
-        .withWatermark("event_time", delay)
-        .groupBy(F.window("event_time", "1 minute"))
+def vehicles_per_minute(positions: DataFrame) -> DataFrame:
+    """Vehicles and positions per one-minute event-time window; shared with streaming.backfill."""
+    return (
+        positions.groupBy(F.window("event_time", "1 minute"))
         .agg(F.approx_count_distinct("vehicle_id").alias("vehicles"), F.count("*").alias("positions"))
         .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"),
                 "vehicles", "positions")
     )
+
+
+def start_gold(spark, args):
+    name = "gold_vehicles_active_minutely"
+    delay = f"{int(WATERMARK_DELAY.total_seconds())} seconds"
+    positions = read_stream(spark, args, "silver.rt_vehicle_positions").withWatermark("event_time", delay)
+    counts = vehicles_per_minute(positions)
     writer = (counts.writeStream.format("delta").outputMode("append").queryName(name)
               .option("checkpointLocation", f"{args.checkpoint_root}/{name}"))
     return start_to(_trigger(writer, args.available_now, args.trigger_seconds), args,

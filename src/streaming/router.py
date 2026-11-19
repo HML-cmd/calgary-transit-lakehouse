@@ -7,14 +7,14 @@ the same rule itself: the watermark for batch N is the latest event time seen
 in batches before N, minus WATERMARK_DELAY. A batch's watermark is recorded
 in a progress table before anything else is written, so a retried batch
 routes every row the same way. Silver is deduplicated on record_id, a hash of
-the feed's identity columns, with an insert-only MERGE; a batch's _late rows
-are appended once.
+the feed's identity columns, with an insert-only MERGE that keeps the copy
+from the earliest snapshot; a batch's _late rows are appended once.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from delta.tables import DeltaTable
-from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
 from streaming.feeds import StreamFeed
@@ -46,6 +46,12 @@ def with_event_time(events: DataFrame, feed: StreamFeed) -> DataFrame:
         .withColumn("event_date", F.to_date("event_time"))
         .withColumn("record_id", F.sha2(F.to_json(F.struct(*feed.identity)), 256))
     )
+
+
+def first_per_record(events: DataFrame) -> DataFrame:
+    """One row per record_id: the one from the earliest snapshot, so a rebuild keeps the same row."""
+    first = Window.partitionBy("record_id").orderBy("feed_timestamp", "entity_id")
+    return events.withColumn("_n", F.row_number().over(first)).where("_n = 1").drop("_n")
 
 
 def silver_columns(feed: StreamFeed) -> str:
@@ -110,7 +116,7 @@ def route(spark: SparkSession, feed: StreamFeed, tables: Tables, query: str, bat
             match += (f" and t.event_date >= date'{watermark.date().isoformat()}'"
                       f" and t.event_time >= timestamp'{watermark.isoformat(sep=' ')}'")
         (DeltaTable.forName(spark, tables.silver).alias("t")
-         .merge(on_time.dropDuplicates(["record_id"]).alias("s"), match)
+         .merge(first_per_record(on_time).alias("s"), match)
          .whenNotMatchedInsertAll()
          .execute())
     finally:

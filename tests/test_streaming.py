@@ -54,13 +54,11 @@ def spark(tmp_path_factory):
 
 def bronze(spark, feed, events):
     """A Bronze batch: the events as the bronze query would have parsed them."""
-    from pyspark.sql import functions as F
-
     from streaming.run import parse
 
     rows = [(json.dumps(e).encode(), datetime(2026, 11, 18, 21, 30), 0, i) for i, e in enumerate(events)]
     kafka = spark.createDataFrame(rows, "value binary, timestamp timestamp, partition int, offset bigint")
-    return parse(kafka, feed).withColumn("_ingest_date", F.to_date("_ingest_time"))
+    return parse(kafka, feed)
 
 
 def vehicle(vehicle_id, feed_ts, timestamp=None):
@@ -130,6 +128,10 @@ def test_late_events_go_to_the_late_table_and_repeats_are_dropped(spark, tables)
         ("1340", datetime.utcfromtimestamp(FEED_TS + 50)),
         ("1467", datetime.utcfromtimestamp(FEED_TS - 5)),
     ]
+    # The repeat keeps the earlier snapshot's copy, as a rebuild would.
+    repeated = [r.feed_timestamp for r in spark.table(tables.silver).collect()
+                if r.vehicle_id == "1340" and r.event_time == datetime.utcfromtimestamp(FEED_TS - 10)]
+    assert repeated == [FEED_TS]
     # The watermark is batch 0's latest event time less 10 minutes.
     late = spark.table(tables.late).collect()
     assert [(r.vehicle_id, r.lateness_seconds, r.batch_id) for r in late] == [("8352", 295, 1)]
