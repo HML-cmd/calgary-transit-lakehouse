@@ -1,0 +1,117 @@
+"""
+Route each micro-batch of a feed's Bronze events into its Silver table or,
+when they arrive behind the watermark, into its _late table.
+
+Spark's own watermark drops late rows without a trace, so the router applies
+the same rule itself: the watermark for batch N is the latest event time seen
+in batches before N, minus WATERMARK_DELAY. A batch's watermark is recorded
+in a progress table before anything else is written, so a retried batch
+routes every row the same way. Silver is deduplicated on record_id, a hash of
+the feed's identity columns, with an insert-only MERGE; a batch's _late rows
+are appended once.
+"""
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from delta.tables import DeltaTable
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import functions as F
+
+from streaming.feeds import StreamFeed
+
+WATERMARK_DELAY = timedelta(minutes=10)
+
+BRONZE_ONLY = ("_kafka_partition", "_kafka_offset", "_ingest_date")
+PROGRESS_COLUMNS = "query string, batch_id bigint, watermark timestamp, max_event_time timestamp"
+LATE_COLUMNS = "watermark timestamp, lateness_seconds bigint, batch_id bigint"
+
+
+@dataclass(frozen=True)
+class Tables:
+    silver: str
+    late: str
+    progress: str
+
+
+def next_watermark(previous_max_event_time: datetime | None) -> datetime | None:
+    return None if previous_max_event_time is None else previous_max_event_time - WATERMARK_DELAY
+
+
+def with_event_time(events: DataFrame, feed: StreamFeed) -> DataFrame:
+    event_time, source = feed.event_time()
+    return (
+        events.drop(*BRONZE_ONLY)
+        .withColumn("event_time", event_time)
+        .withColumn("event_time_source", source)
+        .withColumn("event_date", F.to_date("event_time"))
+        .withColumn("record_id", F.sha2(F.to_json(F.struct(*feed.identity)), 256))
+    )
+
+
+def silver_columns(feed: StreamFeed) -> str:
+    fields = ", ".join(f"`{f.name}` {f.dataType.simpleString()}" for f in feed.schema.fields)
+    return (f"{fields}, _ingest_time timestamp, event_time timestamp, event_time_source string, "
+            "event_date date, record_id string")
+
+
+def create_tables(spark: SparkSession, feed: StreamFeed, tables: Tables) -> None:
+    spark.sql(f"create table if not exists {tables.progress} ({PROGRESS_COLUMNS}) using delta")
+    columns = silver_columns(feed)
+    spark.sql(f"create table if not exists {tables.silver} ({columns}) using delta partitioned by (event_date)")
+    spark.sql(f"create table if not exists {tables.late} ({columns}, {LATE_COLUMNS}) using delta partitioned by (event_date)")
+
+
+def _watermark(spark: SparkSession, tables: Tables, query: str, batch_id: int, events: DataFrame):
+    """This batch's watermark, recording it first unless a retry already did."""
+    progress = spark.table(tables.progress).where(F.col("query") == query)
+
+    def latest(rows):
+        return rows.orderBy(F.col("batch_id").desc()).limit(1).collect()
+
+    # Normally the batch before is the last one recorded; looking for it first
+    # lets Delta read one small file instead of the whole table.
+    recorded = latest(progress.where(F.col("batch_id").between(batch_id - 1, batch_id)))
+    if not recorded:
+        recorded = latest(progress.where(F.col("batch_id") <= batch_id))
+    if recorded and recorded[0].batch_id == batch_id:
+        return recorded[0].watermark
+    previous_max = recorded[0].max_event_time if recorded else None
+    watermark = next_watermark(previous_max)
+    on_time = events if watermark is None else events.where(F.col("event_time") >= F.lit(watermark))
+    batch_max = on_time.agg(F.max("event_time")).first()[0]
+    max_event_time = max((t for t in (previous_max, batch_max) if t is not None), default=None)
+    (spark.createDataFrame([(query, batch_id, watermark, max_event_time)], PROGRESS_COLUMNS).coalesce(1)
+     .write.format("delta").mode("append").saveAsTable(tables.progress))
+    return watermark
+
+
+def route(spark: SparkSession, feed: StreamFeed, tables: Tables, query: str, batch: DataFrame, batch_id: int) -> None:
+    events = with_event_time(batch, feed).cache()
+    try:
+        watermark = _watermark(spark, tables, query, batch_id, events)
+        if watermark is None:
+            on_time, late = events, events.limit(0)
+        else:
+            on_time = events.where(F.col("event_time") >= F.lit(watermark))
+            late = events.where(F.col("event_time") < F.lit(watermark))
+
+        (late.withColumn("watermark", F.lit(watermark).cast("timestamp"))
+         .withColumn("lateness_seconds", F.col("watermark").cast("long") - F.col("event_time").cast("long"))
+         .withColumn("batch_id", F.lit(batch_id).cast("long"))
+         .write.format("delta").mode("append")
+         .option("txnAppId", f"{query}-late").option("txnVersion", batch_id)
+         .saveAsTable(tables.late))
+
+        match = "t.record_id = s.record_id"
+        if watermark is not None:
+            # A repeat has the same event time, so it's at or after the
+            # watermark. Saying so lets Delta skip every file of older events;
+            # otherwise each MERGE reads the whole day and slows as it grows.
+            match += (f" and t.event_date >= date'{watermark.date().isoformat()}'"
+                      f" and t.event_time >= timestamp'{watermark.isoformat(sep=' ')}'")
+        (DeltaTable.forName(spark, tables.silver).alias("t")
+         .merge(on_time.dropDuplicates(["record_id"]).alias("s"), match)
+         .whenNotMatchedInsertAll()
+         .execute())
+    finally:
+        events.unpersist()
