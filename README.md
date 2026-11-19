@@ -65,6 +65,9 @@ docker compose -f docker-compose.spark.yml run --rm spark dbt build --project-di
 
 The snapshot's `ingest_date` folder becomes the Bronze partition, so keep the
 lake's path. The `--exclude` skips the models that need the streaming tables.
+A snapshot that fails the schema, key or foreign-key checks is loaded into
+Bronze but not published: the loader lists the failed checks and exits with an
+error, and Silver keeps reading the last snapshot that passed.
 
 ### Realtime events
 
@@ -93,12 +96,14 @@ repository folder:
 
 | Table | Contents |
 | --- | --- |
-| `bronze.rt_vehicle_positions`, `bronze.rt_trip_updates` | Every event as received, with its Kafka partition, offset and timestamp |
+| `bronze.rt_vehicle_positions`, `bronze.rt_trip_updates` | Every event as received, with its Kafka partition, offset and timestamp, for 7 days |
 | `silver.rt_vehicle_positions`, `silver.rt_trip_updates` | Events with an event time, without repeats |
 | `silver.rt_vehicle_positions_late`, `silver.rt_trip_updates_late` | Events that arrived more than 10 minutes behind the latest event time |
+| `silver.rt_vehicle_positions_quarantine`, `silver.rt_trip_updates_quarantine` | Events that aren't valid JSON or break their [contract](docs/contracts)'s rules, with the reasons and the text as received |
 | `silver.rt_watermarks` | The watermark each Silver batch was routed with |
 | `gold.rt_vehicles_active_minutely` | Vehicles seen per minute of event time |
 
+The jobs delete Bronze days older than 7 days once a day (`--keep-bronze-days`).
 Rebuild the Spark image once for the Kafka connector, then start the jobs.
 They run until stopped and resume from their checkpoints when started again.
 Once the tables exist, register them so spark-sql and dbt can query them by
@@ -120,6 +125,20 @@ the `_late` tables:
 ```
 docker compose run --rm collector python -m gtfs_rt.replay vehicle_positions data/raw/gtfs-rt/vehicle_positions/ingest_date=YYYY-MM-DD/<timestamp>.pb.gz --bootstrap-servers redpanda-0:9092
 ```
+
+### Quality gates
+
+To see the gates at work, inject 11 faulty events into the live topics, wait
+for the next Silver batch, and check where they went:
+
+```
+docker compose -f docker-compose.spark.yml run --rm spark python -m streaming.faults inject
+docker compose -f docker-compose.spark.yml run --rm spark python -m streaming.faults check <run>
+```
+
+`inject` prints the run number. `check` prints PASS for each event found in
+quarantine with the expected reason and in no other Silver table. The
+streaming log reports each batch's quarantined events.
 
 ### Backfill
 
