@@ -21,12 +21,14 @@ from typing import Callable
 
 from confluent_kafka import KafkaError, KafkaException, Producer
 from confluent_kafka.admin import AdminClient, NewTopic
+from google.protobuf.message import DecodeError
 from google.transit import gtfs_realtime_pb2
 
-from gtfs_rt.capture import TRIP_UPDATES_URL, fetch, fetch_snapshot, save_snapshot
+from gtfs_rt.capture import fetch, save_snapshot
 from gtfs_rt.events import to_json, trip_update_events, vehicle_position_events
 
 VEHICLE_POSITIONS_URL = "https://data.calgary.ca/download/am7c-qe3u/application%2Foctet-stream"
+TRIP_UPDATES_URL = "https://data.calgary.ca/download/gs4m-mdc2/application%2Foctet-stream"
 RAW_ROOT = Path("data/raw/gtfs-rt")
 PARTITIONS = 3
 RETENTION_MS = 7 * 24 * 3600 * 1000
@@ -47,7 +49,7 @@ FEEDS = (
     # Vehicle positions are small (about 20 KB), so poll as often as the city
     # republishes them.
     Feed("vehicle_positions", VEHICLE_POSITIONS_URL, "gtfs-rt.vehicle-positions", 30, vehicle_position_events),
-    # TripUpdates are about 1 MB; once a minute matches gtfs_rt.capture.
+    # TripUpdates are about 1 MB, so once a minute.
     Feed("trip_updates", TRIP_UPDATES_URL, "gtfs-rt.trip-updates", 60, trip_update_events),
 )
 
@@ -79,14 +81,17 @@ def collect_once(feed: Feed, producer, raw_root: Path | None, last_timestamp: in
 
     Returns the header timestamp and the number of events emitted.
     """
-    snapshot = fetch_snapshot(lambda: fetcher(feed.url), attempts=1)
+    snapshot = fetcher(feed.url)
     message = gtfs_realtime_pb2.FeedMessage()
-    message.ParseFromString(snapshot)
+    try:
+        message.ParseFromString(snapshot)
+    except DecodeError as error:
+        raise RuntimeError(f"{error} ({len(snapshot)} bytes, first bytes {snapshot[:8].hex()!r})") from error
     timestamp = message.header.timestamp
     if timestamp == last_timestamp:
         return timestamp, 0
     if raw_root is not None:
-        save_snapshot(raw_root / feed.name, snapshot)
+        save_snapshot(raw_root / feed.name, timestamp, snapshot)
     events = feed.to_events(message)
     produce(producer, feed.topic, events)
     return timestamp, len(events)

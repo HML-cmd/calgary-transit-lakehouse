@@ -33,9 +33,9 @@ def spark(tmp_path_factory):
     session.stop()
 
 
-def save_vehicles(raw, feed_ts, readings):
+def save_vehicles(raw, feed_ts, readings, compressed=True):
     """A vehicle positions snapshot in the collector's raw layout; readings are (vehicle, timestamp)."""
-    from gtfs_rt.capture import save_snapshot
+    from gtfs_rt.capture import save_snapshot, snapshot_path
 
     feed = gtfs_realtime_pb2.FeedMessage()
     feed.header.gtfs_realtime_version = "0.1"
@@ -45,7 +45,12 @@ def save_vehicles(raw, feed_ts, readings):
         v.vehicle.id = vehicle_id
         v.position.latitude, v.position.longitude = 51.04, -114.07
         v.timestamp = timestamp
-    save_snapshot(raw / "vehicle_positions", feed.SerializeToString())
+    if compressed:
+        save_snapshot(raw / "vehicle_positions", feed_ts, feed.SerializeToString())
+    else:
+        path = snapshot_path(raw / "vehicle_positions", feed_ts).with_suffix("")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(feed.SerializeToString())
 
 
 @pytest.fixture
@@ -55,10 +60,11 @@ def setup(spark, tmp_path):
 
     raw = tmp_path / "raw"
     # 20 November, ending at midnight UTC. 1340's reading repeats in the next
-    # snapshot. In the last, 8575's reading is plausible for its snapshot but
-    # more than 10 minutes behind 1467's from the one before.
+    # snapshot, saved uncompressed as snapshots were before 19 November. In the
+    # last, 8575's reading is plausible for its snapshot but more than 10
+    # minutes behind 1467's from the one before.
     save_vehicles(raw, T - 120, [("1340", T - 125), ("1467", T - 121)])
-    save_vehicles(raw, T - 90, [("1340", T - 125), ("1467", T - 95)])
+    save_vehicles(raw, T - 90, [("1340", T - 125), ("1467", T - 95)], compressed=False)
     save_vehicles(raw, T - 60, [("1467", T - 30)])
     save_vehicles(raw, T - 50, [("8575", T - 50 - 595)])
     # 21 November, outside the range.

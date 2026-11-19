@@ -11,6 +11,7 @@ import pytest
 from confluent_kafka import KafkaError, KafkaException
 from google.transit import gtfs_realtime_pb2
 
+from gtfs_rt.capture import save_snapshot
 from gtfs_rt.collect import Feed, ensure_topics, produce, producer_config, run
 from gtfs_rt.events import to_json, trip_update_events, vehicle_position_events
 from gtfs_rt.replay import replay
@@ -175,12 +176,14 @@ def test_run_polls_each_feed_on_its_interval_and_emits_new_snapshots_once(tmp_pa
     # The failed poll at 60 s is retried at 70 and 80; the next one stays at 90.
     assert polls == [(0, VP_URL), (0, TU_URL), (30, VP_URL), (60, VP_URL), (60, TU_URL), (70, VP_URL), (80, VP_URL)]
     assert [topic for topic, _, _ in producer.records] == ["vp-topic"] * 3 + ["tu-topic"] * 2 + ["vp-topic"] * 3
-    assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*.pb")) == [
-        f"trip_updates/ingest_date=2026-11-10/{FEED_TS}.pb",
-        f"vehicle_positions/ingest_date=2026-11-10/{FEED_TS}.pb",
-        f"vehicle_positions/ingest_date=2026-11-10/{FEED_TS + 60}.pb",
+    assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*.pb.gz")) == [
+        f"trip_updates/ingest_date=2026-11-10/{FEED_TS}.pb.gz",
+        f"vehicle_positions/ingest_date=2026-11-10/{FEED_TS}.pb.gz",
+        f"vehicle_positions/ingest_date=2026-11-10/{FEED_TS + 60}.pb.gz",
     ]
-    assert capsys.readouterr().out.count("vehicle_positions skipped") == 2
+    out = capsys.readouterr().out
+    assert out.count("vehicle_positions skipped") == 2
+    assert "17 bytes, first bytes '3c68746d6c3e6275'" in out
 
 
 def failed(code):
@@ -221,8 +224,7 @@ def test_event_hubs_producer_authenticates_and_sends_uncompressed():
 
 
 def test_replay_produces_what_the_collector_produced(tmp_path):
-    snapshot = tmp_path / f"{FEED_TS}.pb"
-    snapshot.write_bytes(vehicle_feed().SerializeToString())
+    snapshot = save_snapshot(tmp_path, FEED_TS, vehicle_feed().SerializeToString())
     collected, replayed = FakeProducer(), FakeProducer()
     produce(collected, "gtfs-rt.vehicle-positions", vehicle_position_events(vehicle_feed()))
     replay(replayed, "vehicle_positions", [snapshot])

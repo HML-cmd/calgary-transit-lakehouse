@@ -6,9 +6,9 @@ Each snapshot is decoded with the collector's own code, so it gives the same
 events, and parsed as the streaming jobs parse them. Snapshots are replayed in
 the order they were published: an event is late when its event time is more
 than WATERMARK_DELAY behind the latest event time of the snapshots before it.
-Repeats are dropped on record_id, keeping the first. The result depends only
-on the raw files and these rules, so a rerun gives the same rows, whatever
-batches the live jobs happened to run.
+Repeats are dropped on record_id, keeping the first, as the live jobs do. The
+result depends only on the raw files and these rules, so a rerun gives the
+same rows, whatever batches the live jobs happened to run.
 
 Partitions for the requested event dates are overwritten (replaceWhere), so a
 rerun replaces rather than adds. Snapshots from CONTEXT before and after the
@@ -26,11 +26,13 @@ from pathlib import Path
 from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
+from gtfs_rt.capture import decompress, is_snapshot, snapshot_timestamp
 from streaming.feeds import FEEDS, StreamFeed
-from streaming.router import LATE_COLUMNS, WATERMARK_DELAY, with_event_time
-from streaming.run import parse
+from streaming.router import LATE_COLUMNS, WATERMARK_DELAY, first_per_record, with_event_time
+from streaming.run import parse, vehicles_per_minute
 
 CONTEXT = WATERMARK_DELAY + timedelta(minutes=5)
+
 
 def decode_snapshot(feed_name: str, snapshot: bytes) -> list[bytes]:
     """The JSON events the collector produced for a snapshot."""
@@ -41,7 +43,7 @@ def decode_snapshot(feed_name: str, snapshot: bytes) -> list[bytes]:
 
     feed = next(f for f in COLLECTOR_FEEDS if f.name == feed_name)
     message = gtfs_realtime_pb2.FeedMessage()
-    message.ParseFromString(snapshot)
+    message.ParseFromString(decompress(snapshot))
     return [to_json(event) for _, event in feed.to_events(message)]
 
 
@@ -54,8 +56,8 @@ def snapshot_files(raw_root: Path, feed_name: str, start: date, end: date) -> li
         # The collector files a feed's snapshots by UTC date, named by header time.
         folder = raw_root / feed_name / f"ingest_date={(start + timedelta(days=n)).isoformat()}"
         files += [
-            str(path.resolve()) for path in sorted(folder.glob("*.pb"))
-            if first.timestamp() <= int(path.stem) < last.timestamp()
+            str(path.resolve()) for path in sorted(folder.glob("*.pb*"))
+            if is_snapshot(path) and first.timestamp() <= snapshot_timestamp(path) < last.timestamp()
         ]
     return files
 
@@ -99,13 +101,7 @@ def route(events: DataFrame) -> tuple[DataFrame, DataFrame]:
         .withColumn("lateness_seconds", F.col("watermark").cast("long") - F.col("event_time").cast("long"))
         .withColumn("batch_id", F.lit(None).cast("long"))
     )
-    first = Window.partitionBy("record_id").orderBy("feed_timestamp", "entity_id")
-    on_time = on_time.withColumn("_n", F.row_number().over(first)).where("_n = 1").drop("_n")
-    return on_time, late
-
-
-def in_range(df: DataFrame, column: str, start: date, end: date) -> DataFrame:
-    return df.where(F.to_date(column).between(F.lit(start), F.lit(end)))
+    return first_per_record(on_time), late
 
 
 def overwrite(df: DataFrame, table: str, condition: str) -> None:
@@ -154,13 +150,7 @@ def backfill(spark: SparkSession, feed: StreamFeed, raw_root: Path, table, start
             gold = "gold.rt_vehicles_active_minutely"
             spark.sql(f"create table if not exists {table(gold)} ({GOLD_COLUMNS}) using delta")
             windows = f"to_date(window_start) between '{start.isoformat()}' and '{end.isoformat()}'"
-            counts = (
-                spark.table(table(silver)).where(dates)
-                .groupBy(F.window("event_time", "1 minute"))
-                .agg(F.approx_count_distinct("vehicle_id").alias("vehicles"), F.count("*").alias("positions"))
-                .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"),
-                        "vehicles", "positions")
-            )
+            counts = vehicles_per_minute(spark.table(table(silver)).where(dates))
             overwrite(counts.where(windows), table(gold), windows)
             written[gold] = fingerprint(spark.table(table(gold)).where(windows))
         return written
