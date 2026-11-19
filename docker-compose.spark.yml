@@ -1,3 +1,5 @@
+name: calgary-transit-lakehouse
+
 services:
   spark:
     build:
@@ -6,3 +8,17 @@ services:
     image: calgary-transit-lakehouse-spark:local
     volumes:
       - .:/workspace
+      # Streaming tables and checkpoints take several file operations a
+      # second. On a bind mount from Windows those are slow and get slower as
+      # files accumulate, so they live on a Docker volume instead.
+      - streaming:/workspace/data/streaming
+    # The broker's network, so streaming jobs reach redpanda-0:9092.
+    networks:
+      - redpanda_network
+
+networks:
+  redpanda_network:
+    driver: bridge
+
+volumes:
+  streaming:
