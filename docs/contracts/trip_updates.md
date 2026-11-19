@@ -70,13 +70,18 @@ consumer needs them yet. Adding one later is an additive change.
 
 ## Validation rules
 
-- trip_id required. Missing is invalid.
-- Each stop time update needs stop_sequence or stop_id. Neither is invalid.
-- stop_sequence increases within a trip's stop time updates.
-- A trip_id or stop_id unresolved against the current static feed is a
-  warning, not invalid.
+The streaming jobs check every event against these rules (ADR 16). An event
+that breaks one goes to `silver.rt_trip_updates_quarantine` with its reasons,
+and to no other Silver table.
 
-Where invalid records go once flagged is not decided yet.
+- The event is JSON of this schema with both envelope fields; otherwise it's
+  malformed.
+- trip_id and stop_time_updates are required.
+- Each stop time update needs stop_sequence or stop_id.
+- stop_sequence increases within a trip's stop time updates.
+
+A trip_id or stop_id unresolved against the current static feed is a
+warning; the event is kept.
 
 ## Versioning policy
 
