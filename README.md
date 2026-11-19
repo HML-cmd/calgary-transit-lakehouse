@@ -60,24 +60,7 @@ docker compose -f docker-compose.spark.yml run --rm spark dbt build --project-di
 ```
 
 The snapshot's `ingest_date` folder becomes the Bronze partition, so keep the
-lake's path. The `--exclude` skips the models that need realtime snapshots.
-
-### On-time performance
-
-The Gold marts compare TripUpdates predictions with the schedule. Capture
-snapshots for a while (one a minute is about 54 MB an hour), load the day into
-Bronze, then build:
-
-```
-docker compose -f docker-compose.spark.yml run --rm spark python -m gtfs_rt.capture --minutes 60
-docker compose -f docker-compose.spark.yml run --rm spark python -m gtfs_rt.bronze data/raw/gtfs-rt/trip_updates/ingest_date=2026-11-07
-docker compose -f docker-compose.spark.yml run --rm spark dbt build --project-dir dbt
-```
-
-Snapshots are filed by their UTC date; load each `ingest_date` folder the
-capture wrote. `gold.otp_system_daily` and `gold.otp_route_daily` give on-time
-performance at timepoints (1 minute early to 5 minutes late);
-`gold.delay_route_hourly` gives delay by route and hour.
+lake's path. The `--exclude` skips the models that need the streaming tables.
 
 ### Realtime events
 
@@ -95,9 +78,7 @@ docker compose stop collector
 ```
 
 The console at http://localhost:8080 shows the topics and their messages. The
-event fields are defined in [docs/contracts](docs/contracts). The collector
-writes TripUpdates in the layout `gtfs_rt.capture` uses, so a day it collected
-can be loaded into Bronze and the on-time performance marts as above.
+event fields are defined in [docs/contracts](docs/contracts).
 
 ### Streaming tables
 
@@ -135,6 +116,25 @@ the `_late` tables:
 ```
 docker compose run --rm collector python -m gtfs_rt.replay vehicle_positions data/raw/gtfs-rt/vehicle_positions/ingest_date=YYYY-MM-DD/<timestamp>.pb --bootstrap-servers redpanda-0:9092
 ```
+
+### Reliability marts
+
+dbt builds the reliability marts from the streaming Silver tables and the GTFS
+Static schedule. With the streaming tables registered:
+
+```
+docker compose -f docker-compose.spark.yml run --rm spark dbt build --project-dir dbt
+```
+
+| Table | Contents |
+| --- | --- |
+| `gold.otp_route_daily`, `gold.otp_system_daily` | On-time performance at timepoints: 1 minute early to 5 minutes late |
+| `gold.delay_route_hourly` | Delay by route and scheduled hour, at all observed stops |
+| `gold.headways` | Each observed headway at a timepoint, with the scheduled one |
+| `gold.headway_route_daily` | Headway regularity per route and direction: TCQSM headway adherence, excess wait, bunched and gapped shares |
+| `gold.route_reliability_daily` | Per route and day: the share of scheduled trips seen in each feed, punctuality and headway regularity |
+
+Each build recomputes the marts from all the Silver history.
 
 To query a table or its Delta history:
 
