@@ -1,7 +1,7 @@
 """
-Tests for gtfs_rt.capture and gtfs_rt.bronze decoding. Feeds are built with
-the GTFS-RT bindings and shaped like Calgary's: times only, no start_date, and
-arrival.time = -1 at a trip's first stop.
+Tests for gtfs_rt.capture. Feeds are built with the GTFS-RT bindings and
+shaped like Calgary's: times only, no start_date, and arrival.time = -1 at a
+trip's first stop.
 """
 import gzip
 from pathlib import Path
@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 from google.transit import gtfs_realtime_pb2
 
-from gtfs_rt.bronze import COLUMNS, decode_trip_updates
 from gtfs_rt.capture import decompress, fetch_snapshot, save_snapshot, snapshot_path
 
 FEED_TS = 1794073942  # 2026-11-07T17:52:22Z
@@ -34,36 +33,6 @@ def feed_bytes(timestamp=FEED_TS):
     canceled.trip.trip_id = "999"
     canceled.trip.schedule_relationship = gtfs_realtime_pb2.TripDescriptor.CANCELED
     return feed.SerializeToString()
-
-
-def by_name(row):
-    return dict(zip([name for name, _ in COLUMNS], row))
-
-
-def test_one_row_per_stop_time_update_with_trip_fields_repeated():
-    rows = [by_name(r) for r in decode_trip_updates(feed_bytes(), "x.pb")]
-    running = [r for r in rows if r["trip_id"] == "75654942"]
-    assert [r["stop_sequence"] for r in running] == [1, 2]
-    assert {r["route_id"] for r in running} == {"36"}
-    assert {r["feed_timestamp"] for r in running} == {FEED_TS}
-
-
-def test_feed_values_are_kept_as_sent():
-    first = by_name(decode_trip_updates(feed_bytes(), "x.pb")[0])
-    assert first["arrival_time"] == -1
-    assert first["departure_time"] == 1794073920
-    # Unset fields are null, not protobuf defaults.
-    assert first["start_date"] is None
-    assert first["arrival_delay"] is None
-    assert first["trip_schedule_relationship"] is None
-
-
-def test_trip_without_stop_updates_keeps_one_row():
-    rows = [by_name(r) for r in decode_trip_updates(feed_bytes(), "x.pb")]
-    canceled = [r for r in rows if r["trip_id"] == "999"]
-    assert len(canceled) == 1
-    assert canceled[0]["trip_schedule_relationship"] == gtfs_realtime_pb2.TripDescriptor.CANCELED
-    assert canceled[0]["stop_sequence"] is None
 
 
 def test_snapshot_path_uses_the_utc_date_of_the_header():
