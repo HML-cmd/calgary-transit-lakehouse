@@ -14,6 +14,13 @@ vars:
   # A stop missing from the next snapshot counts as departed only if that
   # snapshot came within this many seconds; longer gaps are capture outages.
   max_snapshot_gap_seconds: 120
+  # Observed headways under half the scheduled one count as bunched, over one
+  # and a half times as gapped.
+  bunched_headway_ratio: 0.5
+  gapped_headway_ratio: 1.5
+  # Service this frequent (6 or more an hour) is judged on headways rather
+  # than the timetable; TCQSM's headway adherence applies to it.
+  frequent_headway_seconds: 600
 
 models:
   calgary_transit:

@@ -59,3 +59,127 @@ models:
       - {name: avg_delay_seconds, data_type: double}
       - {name: median_delay_seconds, data_type: int}
       - {name: p90_delay_seconds, data_type: int}
+
+  - name: headways
+    description: >
+      Observed and scheduled headways at timepoints: each trip's departure
+      against the one scheduled just before it on the same route, direction and
+      stop, where both were observed.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [service_date, trip_id, stop_sequence]}
+    columns:
+      - {name: service_date, data_type: date, data_tests: [not_null]}
+      - name: route_id
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('routes'), field: route_id}
+      - {name: direction_id, data_type: int}
+      - {name: stop_id, data_type: string, data_tests: [not_null]}
+      - {name: stop_sequence, data_type: int, data_tests: [not_null]}
+      - {name: trip_id, data_type: string, data_tests: [not_null]}
+      - {name: previous_trip_id, data_type: string, data_tests: [not_null]}
+      - {name: scheduled_departure, data_type: timestamp, data_tests: [not_null]}
+      - name: scheduled_headway_seconds
+        description: The trip scheduled before departs first, at most 4 hours before.
+        data_type: int
+        data_tests:
+          - not_null
+          - in_range:
+              arguments: {min_value: 1, max_value: 14400}
+      - name: observed_headway_seconds
+        description: Negative when the trip left before the one scheduled ahead of it.
+        data_type: int
+        data_tests:
+          - not_null
+          - in_range:
+              arguments: {min_value: -3600, max_value: 18000}
+              config: {severity: warn}
+      - {name: headway_deviation_seconds, data_type: int, data_tests: [not_null]}
+      - name: headway_status
+        data_type: string
+        data_tests:
+          - accepted_values:
+              arguments: {values: [overtaken, bunched, regular, gapped]}
+      - {name: scheduled_hour, data_type: int}
+
+  - name: headway_route_daily
+    description: >
+      Headway regularity per route, direction and service day: TCQSM headway
+      adherence (headway_cv, and its level of service for frequent service),
+      excess wait time, and the share of bunched and gapped headways.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [service_date, route_id, direction_id]}
+    columns:
+      - {name: service_date, data_type: date, data_tests: [not_null]}
+      - {name: route_id, data_type: string, data_tests: [not_null]}
+      - {name: route_short_name, data_type: string}
+      - {name: direction_id, data_type: int}
+      - {name: headways, data_type: bigint}
+      - {name: avg_scheduled_headway_seconds, data_type: double}
+      - {name: avg_observed_headway_seconds, data_type: double}
+      - {name: is_frequent, data_type: boolean}
+      - name: headway_cv
+        data_type: double
+        data_tests:
+          - in_range:
+              arguments: {min_value: 0, max_value: 5}
+              config: {severity: warn}
+      - name: headway_los
+        data_type: string
+        data_tests:
+          - accepted_values:
+              arguments: {values: [A, B, C, D, E, F]}
+      - {name: excess_wait_seconds, data_type: double}
+      - name: bunched_pct
+        data_type: double
+        data_tests:
+          - in_range:
+              arguments: {min_value: 0, max_value: 100}
+      - name: gapped_pct
+        data_type: double
+        data_tests:
+          - in_range:
+              arguments: {min_value: 0, max_value: 100}
+
+  - name: route_reliability_daily
+    description: >
+      Reliability per route and service day: the share of scheduled trips seen
+      in TripUpdates (observed) and in vehicle positions (tracked), on-time
+      performance, and headway regularity over both directions.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [service_date, route_id]}
+    columns:
+      - {name: service_date, data_type: date, data_tests: [not_null]}
+      - name: route_id
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('routes'), field: route_id}
+      - {name: route_short_name, data_type: string}
+      - {name: scheduled_trips, data_type: bigint}
+      - {name: observed_trips, data_type: bigint}
+      - {name: tracked_trips, data_type: bigint}
+      - name: observed_trip_pct
+        data_type: double
+        data_tests:
+          - in_range:
+              arguments: {min_value: 0, max_value: 100}
+      - name: tracked_trip_pct
+        data_type: double
+        data_tests:
+          - in_range:
+              arguments: {min_value: 0, max_value: 100}
+      - {name: departures, data_type: bigint}
+      - {name: otp_pct, data_type: double}
+      - {name: avg_delay_seconds, data_type: double}
+      - {name: headways, data_type: bigint}
+      - {name: headway_cv, data_type: double}
+      - {name: excess_wait_seconds, data_type: double}
+      - {name: bunched_pct, data_type: double}
+      - {name: gapped_pct, data_type: double}
