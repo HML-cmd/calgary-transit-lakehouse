@@ -46,9 +46,12 @@ def table(args, name: str) -> str:
 
 # Streaming reads and writes can't take a path identifier, so they use the path.
 def read_stream(spark, args, name: str) -> DataFrame:
+    # A backfill overwrites past days of Silver; the queries reading it carry
+    # on with new rows rather than failing on the rewrite.
+    reader = spark.readStream.format("delta").option("skipChangeCommits", "true")
     if args.catalog:
-        return spark.readStream.table(table(args, name))
-    return spark.readStream.format("delta").load(_path(args, name))
+        return reader.table(table(args, name))
+    return reader.load(_path(args, name))
 
 
 def start_to(writer, args, name: str):
