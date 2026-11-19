@@ -58,8 +58,3 @@ def load(file: str, data_dir: Path = DATA_DIR) -> pd.DataFrame:
         raise ValueError(f"{file}: missing required columns {missing}")
 
     return df
-
-
-def load_all(data_dir: Path = DATA_DIR) -> dict[str, pd.DataFrame]:
-    """Load every file in FILE_SCHEMAS. Returns {filename: DataFrame}."""
-    return {file: load(file, data_dir) for file in FILE_SCHEMAS}
