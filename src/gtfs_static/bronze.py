@@ -7,7 +7,9 @@ _ingest_date from the snapshot path's ingest_date= folder. Reloading a date
 replaces only that date's partition, so reruns are idempotent.
 
 The snapshots table is written last and Silver reads only snapshots listed
-there, so a load that fails partway through is never picked up.
+there, so a load that fails partway through is never picked up. It's also
+the quality gate: a snapshot that fails validators.validate_all is loaded but
+not listed, so Silver keeps the last snapshot that passed.
 """
 import argparse
 import hashlib
@@ -19,6 +21,7 @@ from pathlib import Path
 
 from gtfs_static.parsers import load
 from gtfs_static.schemas import FILE_SCHEMAS
+from gtfs_static.validators import ValidationReport, validate_all
 
 SCHEMA = "bronze"
 SNAPSHOTS_TABLE = f"{SCHEMA}.gtfs_static_snapshots"
@@ -56,7 +59,11 @@ def _overwrite_partition(df, table: str, ingest_date: date) -> None:
     )
 
 
-def load_snapshot(spark, zip_path: Path) -> dict[str, int]:
+def load_snapshot(spark, zip_path: Path) -> tuple[dict[str, int], list[ValidationReport]]:
+    """Load the snapshot into Bronze and publish it unless it fails validation.
+
+    Returns the row count per file and the failed checks.
+    """
     from pyspark.sql import functions as F
     from pyspark.sql.types import (
         DateType, LongType, MapType, StringType, StructField, StructType, TimestampType,
@@ -68,14 +75,16 @@ def load_snapshot(spark, zip_path: Path) -> dict[str, int]:
     with tempfile.TemporaryDirectory() as extracted:
         with zipfile.ZipFile(zip_path) as archive:
             archive.extractall(extracted)
-        for file in FILE_SCHEMAS:
-            pdf = load(file, Path(extracted))
+        tables = {file: load(file, Path(extracted)) for file in FILE_SCHEMAS}
+        for file, pdf in tables.items():
             schema = StructType([StructField(c, StringType()) for c in pdf.columns])
             # NaN marks an empty field; Spark needs None to store a null string.
             rows = pdf.astype(object).where(pdf.notna(), None)
             df = spark.createDataFrame(rows, schema).withColumn("_ingest_date", F.lit(ingest_date))
             _overwrite_partition(df, table_name(file), ingest_date)
             row_counts[file] = len(pdf)
+
+    failed = [report for report in validate_all(tables) if not report.ok]
 
     snapshot_schema = StructType([
         StructField("_ingest_date", DateType()),
@@ -93,8 +102,9 @@ def load_snapshot(spark, zip_path: Path) -> dict[str, int]:
         row_counts,
         datetime.now(timezone.utc),
     )], snapshot_schema)
-    _overwrite_partition(snapshot, SNAPSHOTS_TABLE, ingest_date)
-    return row_counts
+    # A failed reload of a date also withdraws that date's earlier listing.
+    _overwrite_partition(snapshot.limit(0) if failed else snapshot, SNAPSHOTS_TABLE, ingest_date)
+    return row_counts, failed
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -106,11 +116,16 @@ def main(argv: list[str] | None = None) -> None:
 
     spark = SparkSession.builder.appName("bronze-gtfs-static").enableHiveSupport().getOrCreate()
     try:
-        row_counts = load_snapshot(spark, args.snapshot)
+        row_counts, failed = load_snapshot(spark, args.snapshot)
     finally:
         spark.stop()
     for file, rows in row_counts.items():
         print(f"{table_name(file)}: {rows} rows")
+    if failed:
+        for report in failed:
+            for error in report.errors:
+                print(f"{report.file} {report.check}: {error}")
+        raise SystemExit(f"{args.snapshot}: loaded but not published; Silver keeps the last snapshot that passed")
 
 
 if __name__ == "__main__":
