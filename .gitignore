@@ -16,6 +16,11 @@ venv/
 data/
 *.log
 
+# Spark and Derby files from runs outside the container
+metastore_db/
+derby.log
+spark-warehouse/
+
 # dbt build output
 dbt/target/
 dbt/logs/

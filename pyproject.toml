@@ -23,5 +23,10 @@ transform = [
     "pyspark[sql]>=3.5,<3.5.6",
 ]
 
+[tool.uv]
+# dbt in the host environment lets editor tooling (dbt Power User) parse the
+# project. Models still run in the Spark container, which has Java.
+default-groups = ["dev", "transform"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]

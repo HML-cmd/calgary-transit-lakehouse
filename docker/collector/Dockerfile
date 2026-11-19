@@ -11,7 +11,7 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 
 WORKDIR /workspace
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --frozen --no-cache --no-install-project --no-dev
+RUN uv sync --frozen --no-cache --no-install-project --no-default-groups
 COPY src ./src
 
 CMD ["python", "-m", "gtfs_rt.collect", "--bootstrap-servers", "redpanda-0:9092"]

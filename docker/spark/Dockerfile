@@ -18,7 +18,7 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 
 WORKDIR /workspace
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --frozen --no-cache --no-install-project --no-default-groups --group transform
+RUN uv sync --frozen --no-cache --no-install-project
 
 # Resolve the Delta jars at build time so runs don't download them.
 COPY docker/spark/spark-defaults.conf /tmp/spark-conf/
