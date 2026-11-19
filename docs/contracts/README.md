@@ -23,5 +23,7 @@ These rules apply to all of them.
 
 An event depends only on its snapshot, so decoding the same raw snapshot again
 gives the same bytes. When the event was collected is the Kafka record's
-timestamp. `feed_timestamp` with `entity_id` identifies an event; the same
-event can be delivered more than once.
+timestamp. The same event can be delivered more than once, and a redelivered
+event is identical byte for byte. `feed_timestamp` with `entity_id` doesn't
+always identify an event: the TripUpdates feed has repeated entity IDs within
+a snapshot.
