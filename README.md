@@ -16,9 +16,9 @@ grafana/provisioning/      Grafana data source provisioning
 infra/bootstrap/           Terraform: remote-state storage
 infra/                     Terraform: lake, Key Vault, budget, hard stop, Data Factory, streaming session
 notebooks/                 Databricks notebook that runs the streaming jobs
-src/gtfs_rt/               GTFS-Realtime collector, replay, TripUpdates capture and Bronze loader
+src/gtfs_rt/               GTFS-Realtime collector, replay and TripUpdates capture
 src/gtfs_static/           GTFS Static schemas, parsers, validators and Bronze loader
-src/streaming/             Structured Streaming jobs: Kafka to Bronze, Silver and Gold
+src/streaming/             Structured Streaming jobs (Kafka to Bronze, Silver and Gold) and backfill
 tests/                     Unit tests
 docker-compose.yml         Local Redpanda broker, console and collector
 docker-compose.observability.yml   Prometheus, Grafana, node_exporter, cAdvisor
@@ -116,6 +116,20 @@ the `_late` tables:
 ```
 docker compose run --rm collector python -m gtfs_rt.replay vehicle_positions data/raw/gtfs-rt/vehicle_positions/ingest_date=YYYY-MM-DD/<timestamp>.pb --bootstrap-servers redpanda-0:9092
 ```
+
+### Backfill
+
+`streaming.backfill` rebuilds past days of the streaming Silver and Gold tables
+from the raw snapshots, a day at a time, overwriting those days' partitions.
+Each run prints a row count and fingerprint per table and day; a rerun prints
+the same ones. To build a separate copy and compare it with the live tables:
+
+```
+docker compose -f docker-compose.spark.yml run --rm spark python -m streaming.backfill --start 2026-11-19 --end 2026-11-25 --table-root data/streaming/replay --compare-with data/streaming/tables
+```
+
+Without `--table-root` it rebuilds the live tables, up to yesterday (UTC),
+while the streaming jobs keep running. Build the marts again afterwards.
 
 ### Reliability marts
 
