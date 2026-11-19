@@ -189,12 +189,14 @@ models:
     description: >
       One row per stop time update per GTFS-RT TripUpdates snapshot, from the
       streaming Silver table, with times as timestamps (UTC) and the feed's -1
-      placeholders as null.
+      placeholders as null. Updates without a stop_sequence are left out.
+    # A view: a test on a stop time update column unpacks every snapshot, so
+    # of those only the stop's schedule relationship is tested.
     columns:
       - {name: feed_time, data_type: timestamp, data_tests: [not_null]}
       - {name: trip_id, data_type: string, data_tests: [not_null]}
       - {name: route_id, data_type: string}
-      - {name: stop_sequence, data_type: int, data_tests: [not_null]}
+      - {name: stop_sequence, data_type: int}
       - {name: stop_id, data_type: string}
       - name: trip_schedule_relationship
         data_type: string

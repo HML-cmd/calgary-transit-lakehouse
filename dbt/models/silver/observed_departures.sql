@@ -1,6 +1,8 @@
 {{ config(
-    partition_by=['service_date'],
-    post_hook="OPTIMIZE {{ this }} ZORDER BY (route_id)"
+    materialized='incremental',
+    incremental_strategy='insert_overwrite',
+    on_schema_change='fail',
+    partition_by=['service_date']
 ) }}
 
 -- A stop drops out of the TripUpdates feed once the vehicle has left it, so
@@ -8,14 +10,28 @@
 -- prediction is kept only when the next snapshot arrived soon after (otherwise
 -- the capture had a gap) and the predicted time falls between the two
 -- snapshots, allowing a minute for the feed's rounding.
+--
+-- A build rewrites only the service days from the day before the latest one
+-- it holds; --full-refresh rewrites them all. A service day's predictions all
+-- come from snapshots on that UTC date or later, so only those are read.
+
+{%- set since = none -%}
+{%- if is_incremental() and execute -%}
+    {%- set since = run_query("select date_sub(max(service_date), 1) from " ~ this).columns[0][0] -%}
+{%- endif %}
 
 with timezone as (
     select agency_timezone as tz from {{ ref('agency') }}
 ),
 
+-- Snapshot times come from the events, not their unpacked stop time updates.
 snapshots as (
     select feed_time, lead(feed_time) over (order by feed_time) as next_feed_time
-    from (select distinct feed_time from {{ ref('stop_time_predictions') }})
+    from (
+        select distinct timestamp_seconds(feed_timestamp) as feed_time
+        from {{ source('streaming', 'rt_trip_updates') }}
+        {% if since %}where event_date >= '{{ since }}'{% endif %}
+    )
 ),
 
 predictions as (
@@ -38,6 +54,7 @@ predictions as (
     where p.trip_schedule_relationship = 'SCHEDULED'
       and p.stop_schedule_relationship = 'SCHEDULED'
       and coalesce(p.predicted_departure, p.predicted_arrival) is not null
+      {% if since %}and p.feed_date >= '{{ since }}'{% endif %}
 ),
 
 -- The feed carries no service date. A trip runs at most once per service day,
@@ -110,3 +127,7 @@ select
     end as otp_status,
     hour(from_utc_timestamp(scheduled_departure, tz)) as scheduled_hour
 from observed
+{% if since %}where service_date >= '{{ since }}'{% endif %}
+-- One file per service day, ordered by route, so per-route reads skip most of it.
+distribute by service_date
+sort by service_date, route_id
