@@ -66,9 +66,6 @@ The thresholds are dbt variables.
 
 - the trip scheduled before departs first, at most 4 hours earlier;
 - a headway pairs two different trips;
-- deviations and statuses agree with the two headways;
-- a level of service is given exactly when service is frequent;
-- bunched and gapped shares stay within 100%;
 - a route's headways equal its directions' combined.
 
 ## Consequences
@@ -87,4 +84,4 @@ The thresholds are dbt variables.
   (`SCHEDULED`) rather than numbers. The batch-loaded Bronze table no longer
   feeds any model.
 - Every build recomputes the marts from all Silver history, so build time
-  grows with the data kept.
+  grows with the data kept. ADR 15 makes `observed_departures` incremental.
