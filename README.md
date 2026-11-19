@@ -16,7 +16,7 @@ grafana/provisioning/      Grafana data source provisioning
 infra/bootstrap/           Terraform: remote-state storage
 infra/                     Terraform: lake, Key Vault, budget, hard stop, Data Factory, streaming session
 notebooks/                 Databricks notebook that runs the streaming jobs
-src/gtfs_rt/               GTFS-Realtime collector, replay and TripUpdates capture
+src/gtfs_rt/               GTFS-Realtime collector, raw snapshot storage and replay
 src/gtfs_static/           GTFS Static schemas, parsers, validators and Bronze loader
 src/streaming/             Structured Streaming jobs (Kafka to Bronze, Silver and Gold) and backfill
 tests/                     Unit tests
@@ -34,6 +34,10 @@ uv sync
 uv run pytest
 docker compose -f docker-compose.yml -f docker-compose.observability.yml up -d
 ```
+
+The compose files share one project, so Compose lists the other files'
+containers as orphans when one file is used on its own. That's expected; don't
+pass `--remove-orphans`, which would remove them.
 
 `uv sync` also installs dbt and Spark's Python packages, so editor tooling such
 as dbt Power User can parse the project. Running models and Spark jobs needs
@@ -65,10 +69,10 @@ lake's path. The `--exclude` skips the models that need the streaming tables.
 ### Realtime events
 
 The collector polls the vehicle positions and TripUpdates feeds, saves each
-new snapshot to `data/raw/gtfs-rt/`, and produces one JSON event per vehicle
-or trip to the topics `gtfs-rt.vehicle-positions` and `gtfs-rt.trip-updates`.
-It runs until stopped and restarts with Docker; expect about 2 GB of disk a
-day, raw snapshots and topics together.
+new snapshot to `data/raw/gtfs-rt/` gzip-compressed, and produces one JSON
+event per vehicle or trip to the topics `gtfs-rt.vehicle-positions` and
+`gtfs-rt.trip-updates`. It runs until stopped and restarts with Docker. Raw
+snapshots take about 0.35 GB of disk a day; the topics keep 7 days of events.
 
 ```
 docker compose up -d --build collector
@@ -114,7 +118,7 @@ handling, replay a snapshot saved more than 10 minutes ago; its events land in
 the `_late` tables:
 
 ```
-docker compose run --rm collector python -m gtfs_rt.replay vehicle_positions data/raw/gtfs-rt/vehicle_positions/ingest_date=YYYY-MM-DD/<timestamp>.pb --bootstrap-servers redpanda-0:9092
+docker compose run --rm collector python -m gtfs_rt.replay vehicle_positions data/raw/gtfs-rt/vehicle_positions/ingest_date=YYYY-MM-DD/<timestamp>.pb.gz --bootstrap-servers redpanda-0:9092
 ```
 
 ### Backfill
@@ -129,7 +133,8 @@ docker compose -f docker-compose.spark.yml run --rm spark python -m streaming.ba
 ```
 
 Without `--table-root` it rebuilds the live tables, up to yesterday (UTC),
-while the streaming jobs keep running. Build the marts again afterwards.
+while the streaming jobs keep running. Then rebuild the marts with
+`dbt build --project-dir dbt --full-refresh`.
 
 ### Reliability marts
 
@@ -148,7 +153,9 @@ docker compose -f docker-compose.spark.yml run --rm spark dbt build --project-di
 | `gold.headway_route_daily` | Headway regularity per route and direction: TCQSM headway adherence, excess wait, bunched and gapped shares |
 | `gold.route_reliability_daily` | Per route and day: the share of scheduled trips seen in each feed, punctuality and headway regularity |
 
-Each build recomputes the marts from all the Silver history.
+`observed_departures` is incremental: a build recomputes the latest two
+service days it holds and any newer ones, and `--full-refresh` recomputes them
+all. The tables built from it are small and rebuilt in full.
 
 To query a table or its Delta history:
 
