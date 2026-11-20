@@ -34,6 +34,10 @@ services:
       - prometheus_data:/prometheus
     ports:
       - "9090:9090"
+    networks:
+      - default
+      # The streaming jobs serve their metrics there, as gtfs-rt-streaming:9108.
+      - redpanda_network
     restart: unless-stopped
     depends_on:
       - node-exporter
@@ -44,12 +48,16 @@ services:
     container_name: grafana
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro   # auto-registers the Prometheus data source
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro   # data source, dashboard and alert rules
     ports:
       - "3000:3000"
     restart: unless-stopped
     depends_on:
       - prometheus
+
+networks:
+  redpanda_network:
+    driver: bridge
 
 # Named volumes keep metric history and Grafana state across restarts.
 volumes:

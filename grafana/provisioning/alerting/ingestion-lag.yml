@@ -1,0 +1,41 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: ingestion
+    folder: Calgary Transit
+    interval: 1m
+    rules:
+      - uid: ingestion-lag-sla
+        title: Ingestion lag over SLA
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: prometheus
+            model:
+              expr: time() - gtfs_rt_silver_feed_timestamp_seconds
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [300]}
+              refId: B
+        # A lag that lasts this long isn't one slow batch.
+        for: 5m
+        # No metric means the jobs or Prometheus' view of them are down.
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "Silver is more than 300 s behind the {{ $labels.feed }} feed"
+          description: >-
+            The ingestion lag SLA is 300 s from the city's feed header time to
+            Silver. Check the collector and gtfs-rt-streaming logs.
+        dashboardUid: gtfs-rt-pipeline
+        panelId: 1

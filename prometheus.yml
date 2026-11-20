@@ -14,3 +14,8 @@ scrape_configs:
   - job_name: cadvisor
     static_configs:
       - targets: ['cadvisor:8080']
+
+  # streaming.run, while it runs as the container gtfs-rt-streaming.
+  - job_name: streaming
+    static_configs:
+      - targets: ['gtfs-rt-streaming:9108']
