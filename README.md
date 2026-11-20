@@ -12,12 +12,14 @@ docker/collector/          GTFS-Realtime collector image
 docker/spark/              Local Spark runtime: image, Spark and logging config
 docs/adr/                  Architecture decision records
 docs/contracts/            Data contracts for produced events
-grafana/provisioning/      Grafana data source provisioning
+docs/power-bi.md           Building the Power BI reliability dashboard
+grafana/provisioning/      Grafana data source, pipeline dashboard and alert rule
 infra/bootstrap/           Terraform: remote-state storage
 infra/                     Terraform: lake, Key Vault, budget, hard stop, Data Factory, streaming session
 notebooks/                 Databricks notebook that runs the streaming jobs
 src/gtfs_rt/               GTFS-Realtime collector, raw snapshot storage and replay
 src/gtfs_static/           GTFS Static schemas, parsers, validators and Bronze loader
+src/reporting/             Parquet export of the marts for Power BI
 src/streaming/             Structured Streaming jobs (Kafka to Bronze, Silver and Gold) and backfill
 tests/                     Unit tests
 docker-compose.yml         Local Redpanda broker, console and collector
@@ -181,6 +183,25 @@ To query a table or its Delta history:
 ```
 docker compose -f docker-compose.spark.yml run --rm spark spark-sql -e "DESCRIBE HISTORY silver.stops"
 ```
+
+[docs/power-bi.md](docs/power-bi.md) builds the reliability dashboard in Power
+BI Desktop from a Parquet export of the marts.
+
+### Monitoring
+
+The streaming jobs serve Prometheus metrics on port 9108, which Prometheus
+scrapes as `gtfs-rt-streaming:9108`. Grafana, at http://localhost:3000, has the
+**GTFS-Realtime pipeline** dashboard in the Calgary Transit folder:
+
+- Ingestion lag: how far Silver is behind the city's feed, from the feed's
+  header time to Silver, through the collector, Redpanda and both queries.
+- Each query's batch duration, and events routed on time, late or to
+  quarantine.
+
+The SLA is an ingestion lag of at most 5 minutes. The **Ingestion lag over
+SLA** alert fires when a feed stays over it for 5 minutes, or when Grafana gets
+no lag at all, which means the jobs are down. Its state is under Alerting in
+Grafana; no notifications are sent, since there's no mail server set up.
 
 ## Azure infrastructure
 
