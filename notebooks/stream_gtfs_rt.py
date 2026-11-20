@@ -9,7 +9,13 @@
 # MAGIC volume in its `streaming` schema. Event Hubs' listen connection string
 # MAGIC comes from the `ctlake` secret scope.
 # MAGIC
-# MAGIC In `continuous` mode the cell runs until it's cancelled.
+# MAGIC In `continuous` mode the cell runs until it's cancelled. The jobs import
+# MAGIC `prometheus-client` for their metrics, which the runtime doesn't include,
+# MAGIC though nothing scrapes them here.
+
+# COMMAND ----------
+
+# MAGIC %pip install "prometheus-client>=0.26,<0.27"
 
 # COMMAND ----------
 

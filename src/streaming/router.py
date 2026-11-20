@@ -23,6 +23,7 @@ from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
+from streaming import metrics
 from streaming.feeds import StreamFeed
 
 WATERMARK_DELAY = timedelta(minutes=10)
@@ -139,14 +140,17 @@ def route(spark: SparkSession, feed: StreamFeed, tables: Tables, query: str, bat
          .write.format("delta").mode("append")
          .option("txnAppId", f"{query}-quarantine").option("txnVersion", batch_id)
          .saveAsTable(tables.quarantine))
-        quarantined = rejected.count()
-        if quarantined:
-            print(f"{query} batch {batch_id}: {quarantined} events quarantined", flush=True)
-        if watermark is None:
-            on_time, late = events, events.limit(0)
-        else:
-            on_time = events.where(F.col("event_time") >= F.lit(watermark))
-            late = events.where(F.col("event_time") < F.lit(watermark))
+        is_late = F.col("event_time") < F.lit(watermark) if watermark is not None else F.lit(False)
+        on_time, late = events.where(~is_late), events.where(is_late)
+        is_valid = F.size("reasons") == 0
+        counts = checked.agg(
+            F.count_if(is_valid & ~is_late).alias("on_time"),
+            F.count_if(is_valid & is_late).alias("late"),
+            F.count_if(~is_valid).alias("quarantined"),
+            F.max(F.when(is_valid, F.col("feed_timestamp"))).alias("latest_feed_timestamp"),
+        ).first()
+        if counts.quarantined:
+            print(f"{query} batch {batch_id}: {counts.quarantined} events quarantined", flush=True)
 
         (late.withColumn("watermark", F.lit(watermark).cast("timestamp"))
          .withColumn("lateness_seconds", F.col("watermark").cast("long") - F.col("event_time").cast("long"))
@@ -166,5 +170,6 @@ def route(spark: SparkSession, feed: StreamFeed, tables: Tables, query: str, bat
          .merge(first_per_record(on_time).alias("s"), match)
          .whenNotMatchedInsertAll()
          .execute())
+        metrics.routed(feed.name, **counts.asDict())
     finally:
         checked.unpersist()

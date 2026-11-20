@@ -29,7 +29,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.streaming import StreamingQueryListener
 from pyspark.sql.types import StringType, StructField, StructType
 
-from streaming import router
+from streaming import metrics, router
 from streaming.feeds import FEEDS, StreamFeed
 from streaming.router import WATERMARK_DELAY
 
@@ -176,7 +176,10 @@ def start_gold(spark, args):
 
 
 class PrintProgress(StreamingQueryListener):
-    """One line per batch that read rows: how long it took, and the query's watermark if it has one."""
+    """One line per batch that read rows: how long it took, and the query's watermark if it has one.
+
+    The duration is also the query's gtfs_rt_batch_duration_seconds metric.
+    """
 
     def onQueryStarted(self, event):
         pass
@@ -187,6 +190,7 @@ class PrintProgress(StreamingQueryListener):
             watermark = p.eventTime.get("watermark")
             suffix = f", watermark {watermark}" if watermark else ""
             seconds = p.durationMs.get("triggerExecution", 0) / 1000
+            metrics.BATCH_DURATION.labels(p.name).set(seconds)
             print(f"{p.timestamp} {p.name} batch {p.batchId}: {p.numInputRows} rows in {seconds:.1f} s{suffix}",
                   flush=True)
 
@@ -270,6 +274,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     args = parser().parse_args(argv)
     sasl_password = os.environ[args.sasl_password_env] if args.sasl_password_env else None
+    metrics.serve()
     spark = (SparkSession.builder.appName("gtfs-rt-streaming")
              .config("spark.sql.catalogImplementation", "in-memory")
              .getOrCreate())
